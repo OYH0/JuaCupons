@@ -108,12 +108,9 @@ export default function LojaScreen() {
                 return;
             }
 
-            const randomCode = Math.random().toString(36).substring(2, 8).toUpperCase() + '-QR';
-
             const { error } = await supabase.from('user_coupons').insert([{
                 id_usuario: clientId,
                 id_cupom: couponId,
-                codigo_qr: randomCode,
                 status: 'disponivel'
             }]);
 

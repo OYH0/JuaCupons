@@ -31,7 +31,17 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
+.env.local
 .env*.local
+!.env.example
+
+# dev scratch
+test_query*.js
+reset_log.txt
+
+# Claude Code local state
+.claude/
 
 # typescript
 *.tsbuildinfo

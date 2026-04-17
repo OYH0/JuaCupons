@@ -1,2 +1,2 @@
 ALTER TABLE public.profiles
-ADD COLUMN cpf text UNIQUE;6546654
+ADD COLUMN cpf text UNIQUE;

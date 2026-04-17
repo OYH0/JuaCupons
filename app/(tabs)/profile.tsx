@@ -1,58 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Modal, TextInput, FlatList } from 'react-native';
 import { supabase } from '@/lib/supabase';
-import { Session } from '@supabase/supabase-js';
 import { useRouter } from 'expo-router';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
 import { LinearGradient } from 'expo-linear-gradient';
-
-interface UserProfile {
-    nome: string;
-    pontos_masters: number;
-    email?: string;
-}
+import { useProfile } from '@/hooks/use-profile';
 
 export default function ProfileScreen() {
-    const [session, setSession] = useState<Session | null>(null);
-    const [profile, setProfile] = useState<UserProfile | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const { session, profile, loading, errorMsg, reload } = useProfile();
     const router = useRouter();
-
-    async function loadProfile(userId: string) {
-        try {
-            setErrorMsg(null);
-            const { data, error } = await supabase
-                .from('profiles')
-                .select('nome, pontos_masters')
-                .eq('id', userId)
-                .single();
-            if (error) throw error;
-            if (data) setProfile({ nome: data.nome, pontos_masters: data.pontos_masters });
-        } catch (err: any) {
-            setErrorMsg(err?.message || 'Erro ao carregar os dados do seu perfil.');
-        }
-    }
-
-    useEffect(() => {
-        supabase.auth.getSession().then(({ data: { session } }) => {
-            setSession(session);
-            if (session?.user) loadProfile(session.user.id);
-            setLoading(false);
-        });
-
-        const { data: authListener } = supabase.auth.onAuthStateChange(async (_event, session) => {
-            setSession(session);
-            if (session?.user) {
-                await loadProfile(session.user.id);
-            } else {
-                setProfile(null);
-            }
-        });
-
-        return () => { authListener.subscription.unsubscribe(); };
-    }, []);
 
     const handleEditProfile = () => {
         if (!session) {
@@ -93,7 +50,7 @@ export default function ProfileScreen() {
                             {errorMsg ? (
                                 <View>
                                     <Text style={s.errorText}>{errorMsg}</Text>
-                                    <TouchableOpacity onPress={() => session?.user && loadProfile(session.user.id)}>
+                                    <TouchableOpacity onPress={reload}>
                                         <Text style={s.retryLink}>Tentar novamente</Text>
                                     </TouchableOpacity>
                                 </View>

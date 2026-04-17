@@ -6,8 +6,7 @@ import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
-import * as FileSystem from 'expo-file-system/legacy';
-import { decode } from 'base64-arraybuffer';
+import { uploadImage } from '@/lib/imageUpload';
 
 const CATEGORIAS_LOJA = [
     'Alimentação',
@@ -52,7 +51,10 @@ export default function ConfigurarLojaScreen() {
         async function loadStore() {
             try {
                 const { data: { user } } = await supabase.auth.getUser();
-                if (!user) return;
+                if (!user) {
+                    router.replace('/login' as any);
+                    return;
+                }
 
                 const { data: storeData, error } = await supabase
                     .from('stores')
@@ -109,28 +111,21 @@ export default function ConfigurarLojaScreen() {
         setSaving(true);
         try {
             const { data: { user } } = await supabase.auth.getUser();
-            if (!user) throw new Error('Usuário não autenticado.');
+            if (!user) {
+                Alert.alert('Sessão expirada', 'Faça login novamente para continuar.');
+                router.replace('/login' as any);
+                return;
+            }
 
             let uploadedLogoUrl = existingLogoUrl;
 
             if (logoUri) {
-                const ext = logoUri.split('.').pop() || 'png';
-                const currentStoreId = storeId || user.id; // usa user.id como fallback para nome do arquivo
-                const fileName = `logos/${currentStoreId}_${Date.now()}.${ext}`;
-                const base64 = await FileSystem.readAsStringAsync(logoUri, { encoding: 'base64' });
-
-                const { data: uploadData, error: uploadError } = await supabase.storage
-                    .from('store-logos')
-                    .upload(fileName, decode(base64), { contentType: `image/${ext}` });
-
-                if (uploadError) {
-                    console.warn('Logo upload error:', uploadError);
-                } else if (uploadData) {
-                    const { data: urlData } = supabase.storage
-                        .from('store-logos')
-                        .getPublicUrl(uploadData.path);
-                    uploadedLogoUrl = urlData.publicUrl;
-                }
+                const currentStoreId = storeId || user.id;
+                uploadedLogoUrl = await uploadImage({
+                    uri: logoUri,
+                    bucket: 'store-logos',
+                    path: `logos/${currentStoreId}_${Date.now()}`,
+                });
             }
 
             const cleanCnpj = form.cnpj.replace(/\D/g, '');

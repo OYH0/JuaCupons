@@ -6,8 +6,7 @@ import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
-import * as FileSystem from 'expo-file-system/legacy';
-import { decode } from 'base64-arraybuffer';
+import { uploadImage } from '@/lib/imageUpload';
 
 // Mask CNPJ
 function formatandoCNPJ(v: string) {
@@ -101,22 +100,14 @@ export default function CredenciamentoScreen() {
             let uploadedDocUrl = storeData.documento_url;
 
             if (documentoUri) {
-                const ext = documentoUri.split('.').pop() || 'png';
-                const fileName = `verificacoes/${storeData.id}_${Date.now()}.${ext}`;
-                const base64 = await FileSystem.readAsStringAsync(documentoUri, { encoding: 'base64' });
-
-                // Fazer upload para o bucket lojista-documentos (necessário criar no painel do Supabase)
-                const { data: uploadData, error: uploadError } = await supabase.storage
-                    .from('lojista-documentos')
-                    .upload(fileName, decode(base64), { contentType: `image/${ext}` });
-
-                if (uploadError) {
-                    throw new Error('Falha ao enviar documento. Você criou o bucket "lojista-documentos" e configurou as políticas? Detalhes: ' + uploadError.message);
-                } else if (uploadData) {
-                    const { data: urlData } = supabase.storage
-                        .from('lojista-documentos')
-                        .getPublicUrl(uploadData.path);
-                    uploadedDocUrl = urlData.publicUrl;
+                try {
+                    uploadedDocUrl = await uploadImage({
+                        uri: documentoUri,
+                        bucket: 'lojista-documentos',
+                        path: `verificacoes/${storeData.id}_${Date.now()}`,
+                    });
+                } catch (err: any) {
+                    throw new Error('Falha ao enviar documento: ' + (err?.message || 'erro desconhecido'));
                 }
             }
 

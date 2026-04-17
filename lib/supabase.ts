@@ -3,24 +3,38 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
 
-// Detecta automaticamente o IP local do notebook a partir do Expo DevServer.
-// Assim, não importa em qual rede Wi-Fi você esteja — o IP é sempre correto.
-function getLocalSupabaseUrl(): string {
-  const debuggerHost = Constants.expoConfig?.hostUri ?? Constants.manifest2?.extra?.expoGo?.debuggerHost;
-  if (debuggerHost) {
-    // debuggerHost vem no formato "192.168.x.x:8081", pegamos só o IP
-    const ip = debuggerHost.split(':')[0];
-    return `http://${ip}:54321`;
-  }
-  // Fallback para emulador Android ou caso não detecte
-  return 'http://10.0.2.2:54321';
+function resolveSupabaseUrl(): string {
+    const envUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+    if (envUrl) return envUrl;
+
+    if (__DEV__) {
+        const debuggerHost =
+            Constants.expoConfig?.hostUri ??
+            (Constants.manifest2 as any)?.extra?.expoGo?.debuggerHost;
+        if (debuggerHost) {
+            const ip = debuggerHost.split(':')[0];
+            return `http://${ip}:54321`;
+        }
+        return 'http://10.0.2.2:54321';
+    }
+
+    throw new Error(
+        'EXPO_PUBLIC_SUPABASE_URL não está definida. Configure seu .env antes de rodar o app.'
+    );
 }
 
-const supabaseUrl = getLocalSupabaseUrl();
-console.log('[Supabase] Conectando em:', supabaseUrl);
+const supabaseUrl = resolveSupabaseUrl();
+const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
-// Chave anônima local fornecida pelo `npx supabase start`
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH';
+if (!supabaseAnonKey) {
+    throw new Error(
+        'EXPO_PUBLIC_SUPABASE_ANON_KEY não está definida. Configure seu .env (veja .env.example).'
+    );
+}
+
+if (__DEV__) {
+    console.log('[Supabase] Conectando em:', supabaseUrl);
+}
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
