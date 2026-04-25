@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { formatCNPJ, formatCPF } from '@/lib/formatters';
 
 type Step = 'nome' | 'cpf' | 'tipo' | 'loja_dados' | 'credenciais';
 
@@ -47,14 +48,6 @@ function validarCPF(cpf: string) {
     return true;
 }
 
-function formatarCPF(v: string) {
-    v = v.replace(/\D/g, "");
-    v = v.replace(/(\d{3})(\d)/, "$1.$2");
-    v = v.replace(/(\d{3})(\d)/, "$1.$2");
-    v = v.replace(/(\d{3})(\d{1,2})$/, "$1-$2");
-    return v;
-}
-
 function validarCNPJ(cnpj: string) {
     cnpj = cnpj.replace(/[^\d]+/g, '');
     if (cnpj.length !== 14 || /^(\d)\1{13}$/.test(cnpj)) return false;
@@ -80,15 +73,6 @@ function validarCNPJ(cnpj: string) {
     resultado = soma % 11 < 2 ? 0 : 11 - (soma % 11);
     if (resultado !== parseInt(digitos.charAt(1))) return false;
     return true;
-}
-
-function formatarCNPJ(v: string) {
-    v = v.replace(/\D/g, "");
-    v = v.replace(/^(\d{2})(\d)/, "$1.$2");
-    v = v.replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3");
-    v = v.replace(/\.(\d{3})(\d)/, ".$1/$2");
-    v = v.replace(/(\d{4})(\d)/, "$1-$2");
-    return v;
 }
 
 export default function CadastroScreen() {
@@ -311,7 +295,7 @@ export default function CadastroScreen() {
                                         maxLength={14}
                                         autoFocus
                                         value={form.cpf}
-                                        onChangeText={(v) => setForm(f => ({ ...f, cpf: formatarCPF(v) }))}
+                                        onChangeText={(v) => setForm(f => ({ ...f, cpf: formatCPF(v) }))}
                                         onSubmitEditing={handleContinueCpf}
                                         returnKeyType="next"
                                     />
@@ -382,7 +366,7 @@ export default function CadastroScreen() {
                                         keyboardType="numeric"
                                         maxLength={18}
                                         value={form.loja_cnpj}
-                                        onChangeText={(v) => setForm(f => ({ ...f, loja_cnpj: formatarCNPJ(v) }))}
+                                        onChangeText={(v) => setForm(f => ({ ...f, loja_cnpj: formatCNPJ(v) }))}
                                     />
                                 </View>
 

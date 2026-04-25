@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { Tag, Trash2, Search, ZapOff } from 'lucide-react'
+import { Tag, Trash2, Search, ZapOff, Percent } from 'lucide-react'
 
 export function Coupons() {
   const [coupons, setCoupons] = useState<any[]>([])
@@ -77,14 +77,17 @@ export function Coupons() {
           <div style={{ color: '#64748b', padding: 20 }}>Nenhum cupom encontrado para os critérios.</div>
         ) : filteredCoupons.map((coupon) => {
           const isExpired = new Date(coupon.data_validade) < new Date()
-          const isDepleted = coupon.quantidade_disponivel <= 0
+          const valorOriginal = Number(coupon.valor_original) || 0
+          const descontoPct = Number(coupon.desconto_percentual) || 0
+          const economia = valorOriginal * descontoPct / 100
+          const bannerSrc = coupon.banner_url || coupon.imagem_url
 
           return (
             <div key={coupon.id} className="glass-panel" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
               {/* Image Header */}
               <div style={{ height: 160, background: '#f1f5f9', position: 'relative' }}>
-                {coupon.imagem_url ? (
-                  <img src={coupon.imagem_url} alt={coupon.titulo} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                {bannerSrc ? (
+                  <img src={bannerSrc} alt={coupon.titulo} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 ) : (
                   <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}>Sem Imagem</div>
                 )}
@@ -92,20 +95,26 @@ export function Coupons() {
                   {coupon.stores?.nome || 'Loja Desconhecida'}
                 </div>
               </div>
-              
+
               {/* Content */}
               <div style={{ padding: 20, display: 'flex', flexDirection: 'column', flex: 1 }}>
                 <h3 style={{ fontSize: 18, fontWeight: 700, color: '#0f172a', marginBottom: 8, lineHeight: 1.3 }}>{coupon.titulo}</h3>
-                
+
                 <div style={{ display: 'flex', gap: 12, fontSize: 13, color: '#64748b', marginBottom: 16,flexWrap:'wrap' }}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: isExpired ? '#ef4444' : '#10b981' }}>
-                    <ZapOff size={14} /> 
+                    <ZapOff size={14} />
                     {isExpired ? 'Expirado' : `Vence em ${new Date(coupon.data_validade).toLocaleDateString('pt-BR')}`}
                   </span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: isDepleted ? '#f59e0b' : '#3b82f6' }}>
-                    <Tag size={14} /> 
-                    {isDepleted ? 'Esgotado' : `${coupon.quantidade_disponivel} restantes`}
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#3b82f6' }}>
+                    <Percent size={14} />
+                    {descontoPct}% OFF
                   </span>
+                  {valorOriginal > 0 && (
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#047857' }}>
+                      <Tag size={14} />
+                      R$ {valorOriginal.toFixed(2).replace('.', ',')} · economia R$ {economia.toFixed(2).replace('.', ',')}
+                    </span>
+                  )}
                 </div>
 
                 <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end' }}>

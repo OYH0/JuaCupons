@@ -1,5 +1,5 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { LogBox } from 'react-native';
@@ -23,12 +23,12 @@ export const unstable_settings = {
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   const router = useRouter();
+  const pathname = usePathname();
   const rootNavigationState = useRootNavigationState();
   const isNavigationReady = rootNavigationState?.key != null;
 
   useEffect(() => {
-    // Failsafe timer to hide the splash screen no matter what, 
-    // to prevent the app from getting stuck here indefinitely.
+    // Failsafe: esconde a splash caso o checkUser trave.
     const timer = setTimeout(() => {
       SplashScreen.hideAsync();
     }, 3000);
@@ -39,28 +39,51 @@ export default function RootLayout() {
   useEffect(() => {
     if (!isNavigationReady) return;
 
+    // Só redireciona quando o usuário chega na raiz (splash/index).
+    // Rotas específicas como /loja/[id] ou /login não devem ser sequestradas.
+    const isAtRoot = !pathname || pathname === '/' || pathname === '/index';
+
     const checkUser = async () => {
       try {
         const { data: { session }, error } = await supabase.auth.getSession();
         if (error) {
           console.error('Session error:', error);
-          // Se o token for inválido/expirado, deslogar limpa do AsyncStorage
           await supabase.auth.signOut();
+          if (isAtRoot) router.replace('/(tabs)');
+          return;
+        }
+
+        // Valida a sessão contra o servidor: getSession() só lê do AsyncStorage
+        // e não detecta refresh_token inválido após reset do Supabase local.
+        // Sem isso, o app fica com token assinado por um JWT_SECRET que não
+        // existe mais e toda request vira "JWT expired" até limpar o app.
+        if (session) {
+          const { error: userError } = await supabase.auth.getUser();
+          if (userError) {
+            console.warn('Sessão inválida, limpando:', userError.message);
+            await supabase.auth.signOut();
+            if (isAtRoot) router.replace('/(tabs)');
+            return;
+          }
+        }
+
+        if (!isAtRoot) return;
+
+        if (!session) {
           router.replace('/(tabs)');
           return;
         }
 
-        if (!session) {
-           router.replace('/(tabs)');
+        const { data } = await supabase
+          .from('profiles')
+          .select('tipo_usuario')
+          .eq('id', session.user.id)
+          .maybeSingle();
+
+        if (data?.tipo_usuario === 'lojista') {
+          router.replace('/(lojista)');
         } else {
-          const { data, error: profileError } = await supabase.from('profiles').select('tipo_usuario').eq('id', session.user.id).single();
-          if (profileError || !data) {
-            router.replace('/(tabs)');
-          } else if (data?.tipo_usuario === 'lojista') {
-            router.replace('/(lojista)');
-          } else {
-            router.replace('/(tabs)');
-          }
+          router.replace('/(tabs)');
         }
       } catch (err) {
         console.error('Routing error:', err);
@@ -71,12 +94,11 @@ export default function RootLayout() {
 
     checkUser();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-      // Once signed out, redirect to normal tabs
-      if (event === 'SIGNED_OUT' && isNavigationReady) {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
         try {
           router.replace('/(tabs)');
-        } catch(e) {}
+        } catch (e) {}
       }
     });
 

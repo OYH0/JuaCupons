@@ -1,18 +1,21 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, TouchableOpacity, Modal, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, Modal, ActivityIndicator, StyleSheet, Image } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
-import { supabase } from '@/lib/supabase';
+import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 interface Store {
     nome: string;
+    logo_url: string | null;
 }
 
 interface Coupon {
     titulo: string;
     data_validade?: string;
+    banner_url: string | null;
+    desconto_percentual: number | null;
     stores: Store | null;
 }
 
@@ -20,6 +23,7 @@ interface UserCoupon {
     id: string;
     codigo_qr: string;
     status: string;
+    data_resgate: string | null;
     coupons: Coupon | null;
 }
 
@@ -61,26 +65,29 @@ const CouponTimer = ({ expireDate }: { expireDate?: string }) => {
 };
 
 export default function WalletScreen() {
-    const [activeTab, setActiveTab] = useState('disponivel');
+    const params = useLocalSearchParams<{ tab?: string }>();
+    const [activeTab, setActiveTab] = useState(params.tab === 'resgatado' ? 'resgatado' : 'disponivel');
+
+    useEffect(() => {
+        if (params.tab === 'resgatado' || params.tab === 'disponivel') {
+            setActiveTab(params.tab);
+        }
+    }, [params.tab]);
     const [modalVisible, setModalVisible] = useState(false);
     const [selectedCoupon, setSelectedCoupon] = useState<UserCoupon | null>(null);
     const [walletCoupons, setWalletCoupons] = useState<UserCoupon[]>([]);
     const [loading, setLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-    const fetchWallet = async () => {
+    const fetchWallet = async (userId: string) => {
         setLoading(true);
         setErrorMsg(null);
         try {
-            const { data: { session }, error: authError } = await supabase.auth.getSession();
-            if (authError) throw authError;
-            const user = session?.user;
-            if (!user) { setLoading(false); return; }
-
             const { data, error } = await supabase
                 .from('user_coupons')
-                .select(`id, codigo_qr, status, coupons (titulo, data_validade, stores (nome))`)
-                .eq('id_usuario', user.id);
+                .select(`id, codigo_qr, status, data_resgate, coupons (titulo, data_validade, banner_url, desconto_percentual, stores (nome, logo_url))`)
+                .eq('id_usuario', userId)
+                .order('data_resgate', { ascending: false, nullsFirst: false });
 
             if (error) throw error;
             if (data) setWalletCoupons(data as unknown as UserCoupon[]);
@@ -91,50 +98,63 @@ export default function WalletScreen() {
         }
     };
 
+    const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+
+    useEffect(() => {
+        supabase.auth.getSession().then(({ data: { session } }) => {
+            setCurrentUserId(session?.user?.id ?? null);
+        });
+        const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
+            setCurrentUserId(session?.user?.id ?? null);
+        });
+        return () => sub.subscription.unsubscribe();
+    }, []);
+
     useFocusEffect(
         useCallback(() => {
-            fetchWallet();
-        }, [])
+            if (currentUserId) {
+                fetchWallet(currentUserId);
+            } else {
+                setWalletCoupons([]);
+                setModalVisible(false);
+                setSelectedCoupon(null);
+                setLoading(false);
+            }
+        }, [currentUserId])
     );
 
     useEffect(() => {
-        let channel: any;
-        
-        const setupRealtime = async () => {
-            const { data: { session } } = await supabase.auth.getSession();
-            const userId = session?.user?.id;
-            if (!userId) return;
-            
-            channel = supabase.channel('user-wallet-changes')
-                .on(
-                    'postgres_changes',
-                    {
-                        event: '*',
-                        schema: 'public',
-                        table: 'user_coupons',
-                        filter: `id_usuario=eq.${userId}`
-                    },
-                    (payload) => {
-                        console.log('Wallet update received via realtime:', payload);
-                        fetchWallet();
-                        
-                        // Close modal if the scanned coupon status changed (e.g. from disponivel to resgatado)
-                        if (payload.new && payload.new.status !== 'disponivel') {
-                            setModalVisible(false);
-                        }
-                    }
-                )
-                .subscribe();
-        };
+        if (!currentUserId) {
+            setWalletCoupons([]);
+            setModalVisible(false);
+            setSelectedCoupon(null);
+            return;
+        }
 
-        setupRealtime();
+        fetchWallet(currentUserId);
+
+        const channel = supabase.channel(`user-wallet-changes-${currentUserId}`)
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'user_coupons',
+                    filter: `id_usuario=eq.${currentUserId}`,
+                },
+                (payload: any) => {
+                    fetchWallet(currentUserId);
+                    if (payload.new && payload.new.status !== 'disponivel') {
+                        setModalVisible(false);
+                    }
+                }
+            )
+            .subscribe();
 
         return () => {
-            if (channel) {
-                supabase.removeChannel(channel);
-            }
+            supabase.removeChannel(channel);
         };
-    }, []);
+    }, [currentUserId]);
 
     const filtered = walletCoupons.filter(c => c.status === activeTab);
 
@@ -173,40 +193,81 @@ export default function WalletScreen() {
             ) : errorMsg ? (
                 <View style={s.errorBox}>
                     <Text style={s.errorText}>{errorMsg}</Text>
-                    <TouchableOpacity onPress={fetchWallet} style={s.retryBtn}>
+                    <TouchableOpacity onPress={() => currentUserId && fetchWallet(currentUserId)} style={s.retryBtn}>
                         <Text style={s.retryText}>Tentar Novamente</Text>
                     </TouchableOpacity>
                 </View>
             ) : (
                 <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
-                    {filtered.map(item => (
-                        <View key={item.id} style={s.couponCard}>
-                            {/* Dashed border effect */}
-                            <View style={s.couponInner}>
-                                <View style={s.couponCircleLeft} />
-                                <View style={s.couponCircleRight} />
+                    {filtered.map(item => {
+                        const logoUrl = resolveStorageUrl(item.coupons?.stores?.logo_url);
+                        const isRedeemed = activeTab === 'resgatado';
+                        const discount = item.coupons?.desconto_percentual;
+                        const stubCode = item.id.slice(-3).toUpperCase();
 
-                                <Text style={s.couponStore}>{item.coupons?.stores?.nome}</Text>
-                                <Text style={s.couponTitle}>{item.coupons?.titulo}</Text>
+                        return (
+                            <View key={item.id} style={s.couponCard}>
+                                <View style={s.couponInner}>
+                                    <View style={s.couponLeft}>
+                                        <View style={s.couponHeader}>
+                                            <View style={s.couponLogoWrap}>
+                                                {logoUrl ? (
+                                                    <Image source={{ uri: logoUrl }} style={s.couponLogo} resizeMode="cover" />
+                                                ) : (
+                                                    <Text style={s.couponLogoInitial}>
+                                                        {item.coupons?.stores?.nome?.charAt(0)?.toUpperCase() || '?'}
+                                                    </Text>
+                                                )}
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={s.couponStoreNew} numberOfLines={1}>
+                                                    {item.coupons?.stores?.nome}{discount ? ':' : ''}
+                                                </Text>
+                                                {discount ? (
+                                                    <>
+                                                        <Text style={s.couponDiscount}>{discount}% OFF</Text>
+                                                        <Text style={s.couponSubtitle} numberOfLines={1}>
+                                                            {item.coupons?.titulo}
+                                                        </Text>
+                                                    </>
+                                                ) : (
+                                                    <Text style={s.couponTitleNew} numberOfLines={2}>
+                                                        {item.coupons?.titulo}
+                                                    </Text>
+                                                )}
+                                            </View>
+                                        </View>
 
-                                {activeTab === 'disponivel' ? (
-                                    <TouchableOpacity
-                                        style={s.viewCodeBtn}
-                                        activeOpacity={0.85}
-                                        onPress={() => { setSelectedCoupon(item); setModalVisible(true); }}
-                                    >
-                                        <FontAwesome name="qrcode" size={18} color="#ffffff" style={{ marginRight: 8 }} />
-                                        <Text style={s.viewCodeText}>VER CÓDIGO</Text>
-                                    </TouchableOpacity>
-                                ) : (
-                                    <View style={s.usedBadge}>
-                                        <FontAwesome name="check" size={14} color="#9ca3af" style={{ marginRight: 6 }} />
-                                        <Text style={s.usedText}>JÁ UTILIZADO</Text>
+                                        {isRedeemed ? (
+                                            <View style={s.redeemedBadge}>
+                                                <FontAwesome name="check-circle" size={16} color="#0d9488" style={{ marginRight: 8 }} />
+                                                <Text style={s.redeemedBadgeText}>
+                                                    {item.data_resgate
+                                                        ? `Resgatado em ${new Date(item.data_resgate).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })}`
+                                                        : 'Resgatado'}
+                                                </Text>
+                                            </View>
+                                        ) : (
+                                            <TouchableOpacity
+                                                style={s.viewCodeBtn}
+                                                activeOpacity={0.85}
+                                                onPress={() => { setSelectedCoupon(item); setModalVisible(true); }}
+                                            >
+                                                <FontAwesome name="qrcode" size={18} color="#ffffff" style={{ marginRight: 8 }} />
+                                                <Text style={s.viewCodeText}>VER CÓDIGO</Text>
+                                            </TouchableOpacity>
+                                        )}
                                     </View>
-                                )}
+
+                                    <View style={s.couponStub}>
+                                        <Text style={s.couponStubText} numberOfLines={1}>
+                                            TICKET {stubCode}
+                                        </Text>
+                                    </View>
+                                </View>
                             </View>
-                        </View>
-                    ))}
+                        );
+                    })}
                     {filtered.length === 0 && (
                         <View style={s.emptyState}>
                             <FontAwesome name="ticket" size={48} color="#d1d5db" />
@@ -304,53 +365,95 @@ const s = StyleSheet.create({
     // Coupon cards
     couponCard: {
         marginBottom: 16,
-        borderRadius: 24,
-        backgroundColor: '#ffffff',
+        borderRadius: 20,
         shadowColor: '#0d9488',
         shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.08,
-        shadowRadius: 16,
-        elevation: 6,
+        shadowOpacity: 0.1,
+        shadowRadius: 14,
+        elevation: 5,
+        position: 'relative',
     },
     couponInner: {
-        borderRadius: 24,
-        borderWidth: 2,
-        borderColor: '#ccfbf1',
+        flexDirection: 'row',
+        borderRadius: 20,
+        overflow: 'hidden',
+        backgroundColor: '#ffffff',
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
+    },
+    couponLeft: {
+        flex: 1,
+        padding: 16,
+    },
+    couponStub: {
+        width: 42,
+        backgroundColor: '#f1f5f9',
+        justifyContent: 'center',
+        alignItems: 'center',
+        borderLeftWidth: 1,
+        borderLeftColor: '#e2e8f0',
         borderStyle: 'dashed',
-        padding: 24,
+    },
+    couponStubText: {
+        color: '#64748b',
+        fontWeight: '900',
+        fontSize: 10,
+        letterSpacing: 2,
+        transform: [{ rotate: '-90deg' }],
+        width: 120,
+        textAlign: 'center',
+    },
+    couponHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        marginBottom: 14,
+    },
+    couponLogoWrap: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        backgroundColor: '#ffffff',
+        borderWidth: 2,
+        borderColor: '#0d9488',
+        justifyContent: 'center',
+        alignItems: 'center',
         overflow: 'hidden',
     },
-    couponCircleLeft: {
-        position: 'absolute',
-        left: -14,
-        top: '50%',
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        backgroundColor: '#f8fafc',
+    couponLogo: {
+        width: '100%',
+        height: '100%',
     },
-    couponCircleRight: {
-        position: 'absolute',
-        right: -14,
-        top: '50%',
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        backgroundColor: '#f8fafc',
+    couponLogoInitial: {
+        fontSize: 22,
+        fontWeight: '900',
+        color: '#0d9488',
     },
-    couponStore: {
-        color: '#6b7280',
+    couponStoreNew: {
+        color: '#64748b',
         fontWeight: '700',
-        fontSize: 16,
-        textAlign: 'center',
-        marginBottom: 4,
+        fontSize: 12,
+        marginBottom: 2,
     },
-    couponTitle: {
+    couponDiscount: {
         color: '#0f766e',
         fontWeight: '900',
-        fontSize: 24,
-        textAlign: 'center',
-        marginBottom: 20,
+        fontSize: 20,
+        letterSpacing: -0.3,
+        lineHeight: 24,
+    },
+    couponSubtitle: {
+        color: '#475569',
+        fontWeight: '600',
+        fontSize: 13,
+        marginTop: 1,
+    },
+    couponTitleNew: {
+        color: '#0f766e',
+        fontWeight: '900',
+        fontSize: 18,
+        lineHeight: 22,
+        letterSpacing: -0.3,
     },
     viewCodeBtn: {
         backgroundColor: '#0d9488',
@@ -371,18 +474,22 @@ const s = StyleSheet.create({
         fontSize: 15,
         letterSpacing: 1,
     },
-    usedBadge: {
-        backgroundColor: '#f3f4f6',
+    // Redeemed state (mesmo ticket, troca só o bloco de ação)
+    redeemedBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#f0fdfa',
+        borderWidth: 1,
+        borderColor: '#ccfbf1',
         paddingVertical: 16,
         borderRadius: 16,
-        flexDirection: 'row',
-        justifyContent: 'center',
-        alignItems: 'center',
     },
-    usedText: {
-        color: '#9ca3af',
-        fontWeight: '700',
-        fontSize: 14,
+    redeemedBadgeText: {
+        color: '#0f766e',
+        fontWeight: '800',
+        fontSize: 13,
+        letterSpacing: 0.3,
     },
 
     // Empty

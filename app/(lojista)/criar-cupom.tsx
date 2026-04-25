@@ -1,15 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, Alert, Switch, StyleSheet, Platform, Image } from 'react-native';
-import { supabase } from '@/lib/supabase';
+import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { uploadImage } from '@/lib/imageUpload';
 
 export default function CriarCupomScreen() {
     const router = useRouter();
+    const { id: editId } = useLocalSearchParams<{ id?: string }>();
+    const isEditing = !!editId;
     const [loading, setLoading] = useState(false);
     const [fetchingStore, setFetchingStore] = useState(true);
     const [storeId, setStoreId] = useState<string | null>(null);
@@ -21,22 +24,38 @@ export default function CriarCupomScreen() {
     const [showDatePicker, setShowDatePicker] = useState(false);
     const [dateChosen, setDateChosen] = useState(false);
 
-    // Banner image state
-    const [bannerUri, setBannerUri] = useState<string | null>(null);
-
     const [form, setForm] = useState({
         titulo: '',
         descricao_regras: '',
         desconto_percentual: '',
-        quantidade_total: '',
+        valor_original: '',
         is_premium: false,
     });
+
+    const [bannerUri, setBannerUri] = useState<string | null>(null);
+    const [existingBannerUrl, setExistingBannerUrl] = useState<string | null>(null);
+
+    const parseValor = (raw: string): number | null => {
+        const normalized = raw.replace(/\./g, '').replace(',', '.').trim();
+        if (!normalized) return null;
+        const n = parseFloat(normalized);
+        return Number.isFinite(n) && n > 0 ? n : null;
+    };
+
+    const descontoPct = parseInt(form.desconto_percentual) || 0;
+    const valorOriginalNum = parseValor(form.valor_original);
+    const valorFinal = valorOriginalNum !== null && descontoPct > 0
+        ? valorOriginalNum * (1 - descontoPct / 100)
+        : null;
+    const economia = valorOriginalNum !== null && valorFinal !== null
+        ? valorOriginalNum - valorFinal
+        : null;
 
     useEffect(() => {
         async function loadStore() {
             try {
-                const { data: { user }, error: authError } = await supabase.auth.getUser();
-                if (authError) throw authError;
+                const { data: { session } } = await supabase.auth.getSession();
+                const user = session?.user;
                 if (!user) return;
 
                 const { data: storeData, error: storeError } = await supabase
@@ -51,6 +70,37 @@ export default function CriarCupomScreen() {
                     setStoreId(storeData.id);
                     setStoreName(storeData.nome);
                     setStoreStatus(storeData.status_verificacao || 'pendente');
+
+                    if (editId) {
+                        const { data: couponData, error: couponError } = await supabase
+                            .from('coupons')
+                            .select('titulo, descricao_regras, desconto_percentual, valor_original, data_validade, is_premium, banner_url, id_loja')
+                            .eq('id', editId)
+                            .maybeSingle();
+
+                        if (couponError) throw couponError;
+                        if (!couponData || couponData.id_loja !== storeData.id) {
+                            Alert.alert('Erro', 'Cupom não encontrado.');
+                            return;
+                        }
+
+                        setForm({
+                            titulo: couponData.titulo || '',
+                            descricao_regras: couponData.descricao_regras || '',
+                            desconto_percentual: String(couponData.desconto_percentual ?? ''),
+                            valor_original: couponData.valor_original != null
+                                ? String(couponData.valor_original).replace('.', ',')
+                                : '',
+                            is_premium: !!couponData.is_premium,
+                        });
+                        if (couponData.data_validade) {
+                            setSelectedDate(new Date(couponData.data_validade));
+                            setDateChosen(true);
+                        }
+                        if (couponData.banner_url) {
+                            setExistingBannerUrl(couponData.banner_url);
+                        }
+                    }
                 } else {
                     Alert.alert('Erro', 'Loja não encontrada.');
                 }
@@ -61,7 +111,7 @@ export default function CriarCupomScreen() {
             }
         }
         loadStore();
-    }, []);
+    }, [editId]);
 
     const onDateChange = (event: DateTimePickerEvent, date?: Date) => {
         if (Platform.OS === 'android') {
@@ -88,17 +138,15 @@ export default function CriarCupomScreen() {
     const pickBannerImage = async () => {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== 'granted') {
-            Alert.alert('Permissão Necessária', 'Precisamos de acesso à galeria para selecionar uma imagem.');
+            Alert.alert('Aviso', 'Precisamos de acesso à galeria para selecionar uma imagem.');
             return;
         }
-
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['images'],
             allowsEditing: true,
             aspect: [16, 9],
-            quality: 0.8,
+            quality: 0.85,
         });
-
         if (!result.canceled && result.assets[0]) {
             setBannerUri(result.assets[0].uri);
         }
@@ -106,56 +154,57 @@ export default function CriarCupomScreen() {
 
     const handleSubmit = async () => {
         if (!storeId) return;
-        if (!form.titulo || !form.desconto_percentual || !form.quantidade_total || !dateChosen) {
+        const valorOriginalParsed = parseValor(form.valor_original);
+        if (!form.titulo || !form.desconto_percentual || valorOriginalParsed === null || !dateChosen) {
             Alert.alert('Atenção', 'Preencha todos os campos obrigatórios.');
             return;
         }
         setLoading(true);
         try {
-            let uploadedBannerUrl: string | null = null;
-
-            // Upload banner if selected
-            if (bannerUri) {
-                const ext = bannerUri.split('.').pop() || 'jpg';
-                const fileName = `banners/${storeId}_${Date.now()}.${ext}`;
-                const response = await fetch(bannerUri);
-                const blob = await response.blob();
-
-                const { data: uploadData, error: uploadError } = await supabase.storage
-                    .from('coupon-banners')
-                    .upload(fileName, blob, { contentType: `image/${ext}` });
-
-                if (uploadError) {
-                    console.warn('Banner upload failed:', uploadError.message);
-                } else if (uploadData) {
-                    const { data: urlData } = supabase.storage
-                        .from('coupon-banners')
-                        .getPublicUrl(uploadData.path);
-                    uploadedBannerUrl = urlData.publicUrl;
-                }
-            }
-
             // Forçar a expiração do cupom para o último minuto do dia selecionado
             const expiryDate = new Date(selectedDate);
             expiryDate.setHours(23, 59, 59, 999);
 
-            const { error } = await supabase.from('coupons').insert({
+            let bannerUrlToSave: string | null = existingBannerUrl;
+            if (bannerUri) {
+                try {
+                    bannerUrlToSave = await uploadImage({
+                        uri: bannerUri,
+                        bucket: 'coupon-banners',
+                        path: `banners/${storeId}_${Date.now()}`,
+                    });
+                } catch (err: any) {
+                    throw new Error('Falha ao enviar banner: ' + (err?.message || 'erro desconhecido'));
+                }
+            }
+
+            const payload = {
                 id_loja: storeId,
                 titulo: form.titulo,
                 descricao_regras: form.descricao_regras.trim() || null,
                 desconto_percentual: parseInt(form.desconto_percentual),
-                quantidade_total: parseInt(form.quantidade_total),
-                quantidade_disponivel: parseInt(form.quantidade_total),
+                valor_original: valorOriginalParsed,
                 data_validade: expiryDate.toISOString(),
                 is_premium: form.is_premium,
-                ...(uploadedBannerUrl ? { banner_url: uploadedBannerUrl } : {}),
-            });
-            if (error) throw error;
-            Alert.alert('Sucesso! 🎉', 'Seu cupom foi criado com sucesso.');
-            setForm({ titulo: '', descricao_regras: '', desconto_percentual: '', quantidade_total: '', is_premium: false });
-            setDateChosen(false);
-            setSelectedDate(new Date());
-            setBannerUri(null);
+                banner_url: bannerUrlToSave,
+            };
+
+            if (isEditing && editId) {
+                const { error } = await supabase.from('coupons').update(payload).eq('id', editId);
+                if (error) throw error;
+                Alert.alert('Atualizado! ✅', 'Seu cupom foi atualizado com sucesso.', [
+                    { text: 'OK', onPress: () => router.back() },
+                ]);
+            } else {
+                const { error } = await supabase.from('coupons').insert(payload);
+                if (error) throw error;
+                Alert.alert('Sucesso! 🎉', 'Seu cupom foi criado com sucesso.');
+                setForm({ titulo: '', descricao_regras: '', desconto_percentual: '', valor_original: '', is_premium: false });
+                setBannerUri(null);
+                setExistingBannerUrl(null);
+                setDateChosen(false);
+                setSelectedDate(new Date());
+            }
         } catch (error: any) {
             Alert.alert('Erro', `Ocorreu um erro: ${error?.message || 'Erro desconhecido'}`);
         } finally {
@@ -171,8 +220,33 @@ export default function CriarCupomScreen() {
         );
     }
 
+    const footer = storeStatus === 'aprovada' ? (
+        <TouchableOpacity
+            style={[s.submitBtn, loading && { opacity: 0.7 }]}
+            onPress={handleSubmit}
+            disabled={loading}
+            activeOpacity={0.85}
+        >
+            <LinearGradient
+                colors={['#0d9488', '#0f766e'] as any}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={s.submitGradient}
+            >
+                {loading ? (
+                    <ActivityIndicator color="white" />
+                ) : (
+                    <>
+                        <FontAwesome name="check-circle" size={20} color="#ffffff" style={{ marginRight: 10 }} />
+                        <Text style={s.submitText}>{isEditing ? 'Salvar Alterações' : 'Criar Cupom'}</Text>
+                    </>
+                )}
+            </LinearGradient>
+        </TouchableOpacity>
+    ) : null;
+
     return (
-        <AnimatedHeaderLayout title="Criar Cupom" maxHeight={110}>
+        <AnimatedHeaderLayout title={isEditing ? 'Editar Cupom' : 'Criar Cupom'} showHeader footer={footer}>
             <View style={{ paddingHorizontal: 20, marginTop: 16, paddingBottom: 24 }}>
                 {storeName && (
                     <View style={[s.headerInfo, s.overlappingCard]}>
@@ -207,6 +281,27 @@ export default function CriarCupomScreen() {
                     </View>
                 ) : (
                     <View style={s.formCard}>
+                        <FieldLabel text="Banner do Cupom (opcional)" />
+                        <TouchableOpacity style={s.bannerPicker} onPress={pickBannerImage} activeOpacity={0.85}>
+                            {bannerUri || existingBannerUrl ? (
+                                <>
+                                    <Image
+                                        source={{ uri: bannerUri ?? resolveStorageUrl(existingBannerUrl!) }}
+                                        style={s.bannerImage}
+                                    />
+                                    <View style={s.bannerEditBtn}>
+                                        <FontAwesome name="pencil" size={14} color="#fff" />
+                                    </View>
+                                </>
+                            ) : (
+                                <View style={s.bannerPlaceholder}>
+                                    <FontAwesome name="image" size={26} color="#0d9488" />
+                                    <Text style={s.bannerHint}>Adicionar banner (16:9)</Text>
+                                    <Text style={s.bannerSubHint}>Aparece no carrossel da tela inicial</Text>
+                                </View>
+                            )}
+                        </TouchableOpacity>
+
                         <FieldLabel text="Título do Cupom *" />
                         <TextInput
                             style={s.input}
@@ -228,6 +323,17 @@ export default function CriarCupomScreen() {
 
                     <View style={{ flexDirection: 'row', gap: 12 }}>
                         <View style={{ flex: 1 }}>
+                            <FieldLabel text="Valor do Produto (R$) *" />
+                            <TextInput
+                                style={s.input}
+                                placeholder="99,90"
+                                placeholderTextColor="#9ca3af"
+                                keyboardType="decimal-pad"
+                                value={form.valor_original}
+                                onChangeText={(text) => setForm({ ...form, valor_original: text })}
+                            />
+                        </View>
+                        <View style={{ flex: 1 }}>
                             <FieldLabel text="Desconto (%) *" />
                             <TextInput
                                 style={s.input}
@@ -238,18 +344,20 @@ export default function CriarCupomScreen() {
                                 onChangeText={(text) => setForm({ ...form, desconto_percentual: text })}
                             />
                         </View>
-                        <View style={{ flex: 1 }}>
-                            <FieldLabel text="Qtd Total *" />
-                            <TextInput
-                                style={s.input}
-                                placeholder="50"
-                                placeholderTextColor="#9ca3af"
-                                keyboardType="numeric"
-                                value={form.quantidade_total}
-                                onChangeText={(text) => setForm({ ...form, quantidade_total: text })}
-                            />
-                        </View>
                     </View>
+
+                    {valorFinal !== null && economia !== null && (
+                        <View style={s.previewBox}>
+                            <View style={s.previewRow}>
+                                <Text style={s.previewLabel}>Valor com desconto</Text>
+                                <Text style={s.previewValue}>R$ {valorFinal.toFixed(2).replace('.', ',')}</Text>
+                            </View>
+                            <View style={[s.previewRow, { marginTop: 4 }]}>
+                                <Text style={s.previewLabelGreen}>Cliente economiza</Text>
+                                <Text style={s.previewValueGreen}>R$ {economia.toFixed(2).replace('.', ',')}</Text>
+                            </View>
+                        </View>
+                    )}
 
                     {/* DATE PICKER */}
                     <FieldLabel text="Data de Validade *" />
@@ -284,29 +392,6 @@ export default function CriarCupomScreen() {
                         </View>
                     )}
 
-                    {/* BANNER IMAGE */}
-                    <FieldLabel text="Banner do Cupom" />
-                    {bannerUri ? (
-                        <View style={s.bannerPreviewWrap}>
-                            <Image source={{ uri: bannerUri }} style={s.bannerPreview} resizeMode="cover" />
-                            <TouchableOpacity
-                                style={s.bannerRemoveBtn}
-                                onPress={() => setBannerUri(null)}
-                                activeOpacity={0.8}
-                            >
-                                <FontAwesome name="times" size={14} color="#ffffff" />
-                            </TouchableOpacity>
-                        </View>
-                    ) : (
-                        <TouchableOpacity style={s.bannerUploadBtn} onPress={pickBannerImage} activeOpacity={0.7}>
-                            <View style={s.bannerUploadIconWrap}>
-                                <FontAwesome name="image" size={28} color="#0d9488" />
-                            </View>
-                            <Text style={s.bannerUploadTitle}>Adicionar Banner</Text>
-                            <Text style={s.bannerUploadHint}>Toque para selecionar uma imagem da galeria</Text>
-                        </TouchableOpacity>
-                    )}
-
                     <View style={s.switchRow}>
                         <View>
                             <Text style={s.switchLabel}>Cupom Premium?</Text>
@@ -320,28 +405,6 @@ export default function CriarCupomScreen() {
                         />
                     </View>
 
-                    <TouchableOpacity
-                        style={[s.submitBtn, loading && { opacity: 0.7 }]}
-                        onPress={handleSubmit}
-                        disabled={loading}
-                        activeOpacity={0.85}
-                    >
-                        <LinearGradient
-                            colors={['#0d9488', '#0f766e'] as any}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 0 }}
-                            style={s.submitGradient}
-                        >
-                            {loading ? (
-                                <ActivityIndicator color="white" />
-                            ) : (
-                                <>
-                                    <FontAwesome name="check-circle" size={20} color="#ffffff" style={{ marginRight: 10 }} />
-                                    <Text style={s.submitText}>Criar Cupom</Text>
-                                </>
-                            )}
-                        </LinearGradient>
-                    </TouchableOpacity>
                 </View>
                 )}
             </View>
@@ -373,10 +436,7 @@ const s = StyleSheet.create({
         fontWeight: '800',
     },
     formCard: {
-        backgroundColor: '#ffffff',
-        borderRadius: 24,
-        padding: 24,
-        elevation: 4,
+        backgroundColor: 'transparent',
     },
     fieldLabel: {
         color: '#374151',
@@ -385,7 +445,7 @@ const s = StyleSheet.create({
         marginBottom: 8,
     },
     input: {
-        backgroundColor: '#f8fafc',
+        backgroundColor: '#ffffff',
         borderWidth: 1.5,
         borderColor: '#e2e8f0',
         borderRadius: 16,
@@ -401,7 +461,7 @@ const s = StyleSheet.create({
     dateButton: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#f8fafc',
+        backgroundColor: '#ffffff',
         borderWidth: 1.5,
         borderColor: '#e2e8f0',
         borderRadius: 16,
@@ -434,59 +494,6 @@ const s = StyleSheet.create({
         color: '#ffffff',
         fontWeight: '700',
         fontSize: 15,
-    },
-
-    // Banner
-    bannerUploadBtn: {
-        backgroundColor: '#f0fdfa',
-        borderWidth: 2,
-        borderColor: '#99f6e4',
-        borderStyle: 'dashed',
-        borderRadius: 16,
-        paddingVertical: 28,
-        alignItems: 'center',
-        marginBottom: 16,
-    },
-    bannerUploadIconWrap: {
-        width: 56,
-        height: 56,
-        borderRadius: 16,
-        backgroundColor: '#ccfbf1',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 12,
-    },
-    bannerUploadTitle: {
-        color: '#0d9488',
-        fontWeight: '700',
-        fontSize: 15,
-        marginBottom: 4,
-    },
-    bannerUploadHint: {
-        color: '#6b7280',
-        fontSize: 12,
-    },
-    bannerPreviewWrap: {
-        borderRadius: 16,
-        overflow: 'hidden',
-        marginBottom: 16,
-        position: 'relative',
-    },
-    bannerPreview: {
-        width: '100%',
-        height: 160,
-        borderRadius: 16,
-    },
-    bannerRemoveBtn: {
-        position: 'absolute',
-        top: 10,
-        right: 10,
-        width: 32,
-        height: 32,
-        borderRadius: 16,
-        backgroundColor: 'rgba(0,0,0,0.55)',
-        justifyContent: 'center',
-        alignItems: 'center',
     },
 
     // Switch
@@ -528,4 +535,42 @@ const s = StyleSheet.create({
         fontSize: 17,
         letterSpacing: 0.3,
     },
+
+    // Banner picker
+    bannerPicker: {
+        height: 160,
+        borderRadius: 16,
+        overflow: 'hidden',
+        backgroundColor: '#f0fdfa',
+        borderWidth: 2, borderColor: '#ccfbf1', borderStyle: 'dashed',
+        marginBottom: 16,
+    },
+    bannerImage: { width: '100%', height: '100%' },
+    bannerPlaceholder: {
+        flex: 1, justifyContent: 'center', alignItems: 'center',
+    },
+    bannerHint: {
+        marginTop: 8, fontSize: 13, color: '#0d9488', fontWeight: '700',
+    },
+    bannerSubHint: {
+        marginTop: 2, fontSize: 11, color: '#64748b', fontWeight: '500',
+    },
+    bannerEditBtn: {
+        position: 'absolute', bottom: 10, right: 10,
+        width: 32, height: 32, borderRadius: 16,
+        backgroundColor: '#0d9488',
+        justifyContent: 'center', alignItems: 'center',
+        borderWidth: 2, borderColor: '#fff',
+    },
+
+    previewBox: {
+        backgroundColor: '#f0fdfa',
+        borderWidth: 1, borderColor: '#ccfbf1',
+        borderRadius: 14, padding: 14, marginBottom: 16,
+    },
+    previewRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    previewLabel: { color: '#475569', fontSize: 13, fontWeight: '600' },
+    previewValue: { color: '#0f172a', fontSize: 15, fontWeight: '800' },
+    previewLabelGreen: { color: '#047857', fontSize: 13, fontWeight: '700' },
+    previewValueGreen: { color: '#047857', fontSize: 16, fontWeight: '900' },
 });

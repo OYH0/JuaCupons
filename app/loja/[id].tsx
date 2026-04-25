@@ -1,4 +1,5 @@
-import { supabase } from '@/lib/supabase';
+import { supabase, resolveStorageUrl } from '@/lib/supabase';
+import { redeemCoupon } from '@/lib/redeemCoupon';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -11,6 +12,7 @@ interface StoreDetails {
     nome: string;
     categoria: string;
     logo_url: string | null;
+    banner_url: string | null;
     endereco: string | null;
 }
 
@@ -20,7 +22,6 @@ interface CouponOffer {
     descricao_regras: string;
     data_validade: string;
     desconto_percentual: number;
-    quantidade_disponivel: number;
 }
 
 const { width } = Dimensions.get('window');
@@ -56,7 +57,7 @@ export default function LojaScreen() {
                     .from('coupons')
                     .select('*')
                     .eq('id_loja', id)
-                    .gt('quantidade_disponivel', 0)
+                    .gt('data_validade', new Date().toISOString())
                     .order('data_validade', { ascending: true });
 
                 if (couponsError) throw couponsError;
@@ -83,52 +84,10 @@ export default function LojaScreen() {
     }, [id]);
 
     const handleRedeemCoupon = async (couponId: string) => {
-        try {
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session) {
-                Alert.alert('Acesso Restrito', 'Faça login para resgatar.', [
-                    { text: 'Cancelar', style: 'cancel' },
-                    { text: 'Fazer Login', onPress: () => router.push('/login' as any) }
-                ]);
-                return;
-            }
-
-            const clientId = session.user.id;
-
-            // Check if user already has this coupon
-            const { data: existing } = await supabase
-                .from('user_coupons')
-                .select('id')
-                .eq('id_usuario', clientId)
-                .eq('id_cupom', couponId)
-                .limit(1);
-                
-            if (existing && existing.length > 0) {
-                Alert.alert('Aviso', 'Você já possui este cupom! Acesse sua carteira para utilizá-lo.');
-                return;
-            }
-
-            const { error } = await supabase.from('user_coupons').insert([{
-                id_usuario: clientId,
-                id_cupom: couponId,
-                status: 'disponivel'
-            }]);
-
-            if (error) {
-                if (error.message.includes('disponibilidade')) {
-                    Alert.alert('Esgotado', 'Este cupom não está mais disponível.');
-                } else {
-                    throw error;
-                }
-                return;
-            }
-
-            // Decrement locally for visual feedback
-            setCoupons(prev => prev.map(c => c.id === couponId ? { ...c, quantidade_disponivel: c.quantidade_disponivel - 1 } : c));
-            Alert.alert('Cupom Resgatado! 🎉', 'Verifique sua Carteira (Meus Cupons).', [{ text: 'OK' }]);
-        } catch (err: any) {
-            Alert.alert('Aviso', 'Não foi possível resgatar (Pode já estar na carteira).');
-        }
+        await redeemCoupon(couponId, {
+            onRequireLogin: () => router.push('/login' as any),
+            onRequireSubscription: () => router.push('/assinatura' as any),
+        });
     };
 
     const handleToggleFavorite = async () => {
@@ -182,9 +141,11 @@ export default function LojaScreen() {
             <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
                 {/* Cabeçalho da Loja / Banner Estilizado */}
                 <View style={s.bannerContainer}>
-                    {/* Fundo do banner pode ser a própria imagem do logo borrada ou um gradiente base */}
-                    {store.logo_url ? (
-                        <Image source={{ uri: store.logo_url }} style={s.bannerBgImage} blurRadius={10} />
+                    {/* Banner personalizado > logo borrado > gradient */}
+                    {store.banner_url ? (
+                        <Image source={{ uri: resolveStorageUrl(store.banner_url) }} style={s.bannerBgImage} />
+                    ) : store.logo_url ? (
+                        <Image source={{ uri: resolveStorageUrl(store.logo_url) }} style={s.bannerBgImage} blurRadius={10} />
                     ) : (
                         <LinearGradient colors={['#0f766e', '#134e4a']} style={StyleSheet.absoluteFillObject} />
                     )}
@@ -211,7 +172,7 @@ export default function LojaScreen() {
                     <View style={s.storeIdentityBox}>
                         <View style={s.avatarWrap}>
                             {store.logo_url ? (
-                                <Image source={{ uri: store.logo_url }} style={s.avatarImage} />
+                                <Image source={{ uri: resolveStorageUrl(store.logo_url) }} style={s.avatarImage} />
                             ) : (
                                 <Text style={s.avatarLetter}>{store.nome.charAt(0)}</Text>
                             )}
@@ -247,7 +208,9 @@ export default function LojaScreen() {
                                         <Text style={s.discountText}>{coupon.desconto_percentual}% OFF</Text>
                                     </View>
                                     <View style={s.availabilityBadge}>
-                                        <Text style={s.availabilityText}>Restam {coupon.quantidade_disponivel}</Text>
+                                        <Text style={s.availabilityText}>
+                                            Válido até {new Date(coupon.data_validade).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
+                                        </Text>
                                     </View>
                                 </View>
                                 <Text style={s.couponTitle}>{coupon.titulo}</Text>

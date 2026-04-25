@@ -1,7 +1,7 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, ScrollView, RefreshControl } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, ScrollView, RefreshControl, Image, Alert } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { supabase } from '@/lib/supabase';
+import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -10,15 +10,18 @@ interface Store {
     id: string;
     nome: string;
     status_verificacao: string;
+    logo_url: string | null;
 }
 
 interface Coupon {
     id: string;
     titulo: string;
-    quantidade_total: number;
-    quantidade_disponivel: number;
+    valor_original: number | null;
+    desconto_percentual: number;
     data_validade: string;
     is_premium: boolean;
+    redemption_count: number;
+    expired: boolean;
 }
 
 interface Redemption {
@@ -39,7 +42,7 @@ export default function LojistaDashboard() {
     const [refreshing, setRefreshing] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-    const [activeTab, setActiveTab] = useState<'ativos' | 'historico'>('ativos');
+    const [activeTab, setActiveTab] = useState<'ativos' | 'expirados' | 'historico'>('ativos');
 
     const loadDashboardData = useCallback(async () => {
         try {
@@ -52,7 +55,7 @@ export default function LojistaDashboard() {
             // 1. Load Store
             const { data: storeData, error: storeError } = await supabase
                 .from('stores')
-                .select('id, nome, status_verificacao')
+                .select('id, nome, status_verificacao, logo_url')
                 .eq('id_lojista', user.id)
                 .limit(1)
                 .maybeSingle();
@@ -61,16 +64,34 @@ export default function LojistaDashboard() {
             if (!storeData) throw new Error('Crie ou configure sua Loja na aba Perfil primeiro.');
             setStore(storeData);
 
-            // 2. Load Active Coupons
+            // 2. Load All Coupons (ativos + expirados)
             const { data: couponsData, error: couponsErr } = await supabase
                 .from('coupons')
-                .select('id, titulo, quantidade_total, quantidade_disponivel, data_validade, is_premium')
+                .select('id, titulo, valor_original, desconto_percentual, data_validade, is_premium')
                 .eq('id_loja', storeData.id)
-                .order('data_validade', { ascending: true });
-            
+                .order('data_validade', { ascending: false });
+
             if (couponsErr) throw couponsErr;
-            const valid = (couponsData || []).filter(c => new Date(c.data_validade) > new Date() && c.quantidade_disponivel > 0);
-            setActiveCoupons(valid);
+
+            const allIds = (couponsData || []).map(c => c.id);
+            let redemptionMap: Record<string, number> = {};
+            if (allIds.length > 0) {
+                const { data: uc } = await supabase
+                    .from('user_coupons')
+                    .select('id_cupom')
+                    .in('id_cupom', allIds)
+                    .eq('status', 'resgatado');
+                (uc || []).forEach((r: any) => {
+                    redemptionMap[r.id_cupom] = (redemptionMap[r.id_cupom] || 0) + 1;
+                });
+            }
+
+            const nowTs = Date.now();
+            setActiveCoupons((couponsData || []).map(c => ({
+                ...c,
+                redemption_count: redemptionMap[c.id] || 0,
+                expired: new Date(c.data_validade).getTime() <= nowTs,
+            })) as Coupon[]);
 
             // 3. Load Used History
             const { data: historyData, error: historyErr } = await supabase
@@ -116,6 +137,32 @@ export default function LojistaDashboard() {
         setRefreshing(true);
         loadDashboardData();
     }, [loadDashboardData]);
+
+    const handleDeleteCoupon = useCallback((coupon: Coupon) => {
+        Alert.alert(
+            'Excluir cupom',
+            `Tem certeza que deseja excluir "${coupon.titulo}"? Essa ação não pode ser desfeita.`,
+            [
+                { text: 'Cancelar', style: 'cancel' },
+                {
+                    text: 'Excluir',
+                    style: 'destructive',
+                    onPress: async () => {
+                        const { error } = await supabase.from('coupons').delete().eq('id', coupon.id);
+                        if (error) {
+                            Alert.alert('Erro', `Falha ao excluir: ${error.message}`);
+                            return;
+                        }
+                        setActiveCoupons(prev => prev.filter(c => c.id !== coupon.id));
+                    },
+                },
+            ],
+        );
+    }, []);
+
+    const handleEditCoupon = useCallback((coupon: Coupon) => {
+        router.push({ pathname: '/(lojista)/criar-cupom', params: { id: coupon.id } } as any);
+    }, [router]);
 
     const formatDate = (dateString: string) => {
         try {
@@ -182,7 +229,11 @@ export default function LojistaDashboard() {
             <View style={{ marginTop: 16, paddingHorizontal: 20 }}>
                 <View style={[s.headerInfo, s.overlappingCard]}>
                     <View style={s.storeIcon}>
-                        <FontAwesome name="shopping-bag" size={18} color="#0d9488" />
+                        {store?.logo_url ? (
+                            <Image source={{ uri: resolveStorageUrl(store.logo_url) }} style={s.storeLogoImg} />
+                        ) : (
+                            <FontAwesome name="shopping-bag" size={18} color="#0d9488" />
+                        )}
                     </View>
                     <View style={{ flex: 1 }}>
                         <Text style={s.storeNameDark}>{store?.nome || 'Sua Loja'}</Text>
@@ -233,26 +284,45 @@ export default function LojistaDashboard() {
                 </ScrollView>
             ) : (
                 <>
-                    <View style={s.tabsRow}>
-                        <TouchableOpacity 
-                            style={[s.tabBtn, activeTab === 'ativos' && s.tabActive]} 
-                            onPress={() => setActiveTab('ativos')}
-                            activeOpacity={0.8}
-                        >
-                            <Text style={[s.tabText, activeTab === 'ativos' && s.tabTextActive]}>Cupons no Ar</Text>
-                            {activeCoupons.length > 0 && (
-                                <View style={s.tabBadge}><Text style={s.tabBadgeText}>{activeCoupons.length}</Text></View>
-                            )}
-                        </TouchableOpacity>
+                    {(() => {
+                        const liveCoupons = activeCoupons.filter(c => !c.expired);
+                        const expiredCoupons = activeCoupons.filter(c => c.expired);
+                        return (
+                            <View style={s.tabsRow}>
+                                <TouchableOpacity
+                                    style={[s.tabBtn, activeTab === 'ativos' && s.tabActive]}
+                                    onPress={() => setActiveTab('ativos')}
+                                    activeOpacity={0.8}
+                                >
+                                    <Text style={[s.tabText, activeTab === 'ativos' && s.tabTextActive]}>No Ar</Text>
+                                    {liveCoupons.length > 0 && (
+                                        <View style={s.tabBadge}><Text style={s.tabBadgeText}>{liveCoupons.length}</Text></View>
+                                    )}
+                                </TouchableOpacity>
 
-                        <TouchableOpacity 
-                            style={[s.tabBtn, activeTab === 'historico' && s.tabActive]} 
-                            onPress={() => setActiveTab('historico')}
-                            activeOpacity={0.8}
-                        >
-                            <Text style={[s.tabText, activeTab === 'historico' && s.tabTextActive]}>Últimos Resgates</Text>
-                        </TouchableOpacity>
-                    </View>
+                                <TouchableOpacity
+                                    style={[s.tabBtn, activeTab === 'expirados' && s.tabActive]}
+                                    onPress={() => setActiveTab('expirados')}
+                                    activeOpacity={0.8}
+                                >
+                                    <Text style={[s.tabText, activeTab === 'expirados' && s.tabTextActive]}>Expirados</Text>
+                                    {expiredCoupons.length > 0 && (
+                                        <View style={[s.tabBadge, { backgroundColor: '#94a3b8' }]}>
+                                            <Text style={s.tabBadgeText}>{expiredCoupons.length}</Text>
+                                        </View>
+                                    )}
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[s.tabBtn, activeTab === 'historico' && s.tabActive]}
+                                    onPress={() => setActiveTab('historico')}
+                                    activeOpacity={0.8}
+                                >
+                                    <Text style={[s.tabText, activeTab === 'historico' && s.tabTextActive]}>Resgates</Text>
+                                </TouchableOpacity>
+                            </View>
+                        );
+                    })()}
 
                     <TouchableOpacity
                         style={s.createPromoBtn}
@@ -274,39 +344,54 @@ export default function LojistaDashboard() {
                         contentContainerStyle={s.scrollContent}
                         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#0d9488" />}
                     >
-                        {activeTab === 'ativos' && (
-                            <View>
-                                {activeCoupons.length === 0 ? (
-                                    <View style={s.emptyState}>
-                                        <FontAwesome name="ticket" size={48} color="#cbd5e1" style={{marginBottom: 16}} />
-                                        <Text style={s.emptyTitle}>Nenhum cupom ativo no momento</Text>
-                                        <Text style={s.emptySub}>Você não tem ofertas disponíveis no ar.</Text>
-                                    </View>
-                                ) : (
-                                    activeCoupons.map((coupon) => (
-                                        <View key={coupon.id} style={s.couponCard}>
-                                            <View style={s.couponHeader}>
-                                                <Text style={s.couponTitle}>{coupon.titulo}</Text>
-                                                {coupon.is_premium && (
-                                                    <FontAwesome name="star" size={16} color="#f59e0b" />
-                                                )}
-                                            </View>
-                                            
-                                            <View style={s.couponStats}>
-                                                <View style={s.statBox}>
-                                                    <Text style={s.statBoxVal}>{coupon.quantidade_total - coupon.quantidade_disponivel}</Text>
-                                                    <Text style={s.statBoxLbl}>Resgatados</Text>
-                                                </View>
-                                                <View style={s.statBox}>
-                                                    <Text style={s.statBoxVal}>{coupon.quantidade_disponivel}</Text>
-                                                    <Text style={s.statBoxLbl}>Sobrando</Text>
-                                                </View>
-                                            </View>
+                        {activeTab === 'ativos' && (() => {
+                            const liveCoupons = activeCoupons.filter(c => !c.expired);
+                            return (
+                                <View>
+                                    {liveCoupons.length === 0 ? (
+                                        <View style={s.emptyState}>
+                                            <FontAwesome name="ticket" size={48} color="#cbd5e1" style={{marginBottom: 16}} />
+                                            <Text style={s.emptyTitle}>Nenhum cupom ativo no momento</Text>
+                                            <Text style={s.emptySub}>Você não tem ofertas disponíveis no ar.</Text>
                                         </View>
-                                    ))
-                                )}
-                            </View>
-                        )}
+                                    ) : (
+                                        liveCoupons.map((coupon) => (
+                                            <CouponManageCard
+                                                key={coupon.id}
+                                                coupon={coupon}
+                                                onEdit={() => handleEditCoupon(coupon)}
+                                                onDelete={() => handleDeleteCoupon(coupon)}
+                                            />
+                                        ))
+                                    )}
+                                </View>
+                            );
+                        })()}
+
+                        {activeTab === 'expirados' && (() => {
+                            const expiredCoupons = activeCoupons.filter(c => c.expired);
+                            return (
+                                <View>
+                                    {expiredCoupons.length === 0 ? (
+                                        <View style={s.emptyState}>
+                                            <FontAwesome name="hourglass-end" size={48} color="#cbd5e1" style={{marginBottom: 16}} />
+                                            <Text style={s.emptyTitle}>Nenhum cupom expirado</Text>
+                                            <Text style={s.emptySub}>Cupons vencidos aparecerão aqui para você reativar ou excluir.</Text>
+                                        </View>
+                                    ) : (
+                                        expiredCoupons.map((coupon) => (
+                                            <CouponManageCard
+                                                key={coupon.id}
+                                                coupon={coupon}
+                                                expired
+                                                onEdit={() => handleEditCoupon(coupon)}
+                                                onDelete={() => handleDeleteCoupon(coupon)}
+                                            />
+                                        ))
+                                    )}
+                                </View>
+                            );
+                        })()}
 
                         {activeTab === 'historico' && (
                             <View>
@@ -342,6 +427,67 @@ export default function LojistaDashboard() {
     );
 }
 
+interface CouponManageCardProps {
+    coupon: Coupon;
+    expired?: boolean;
+    onEdit: () => void;
+    onDelete: () => void;
+}
+
+function CouponManageCard({ coupon, expired, onEdit, onDelete }: CouponManageCardProps) {
+    return (
+        <View style={[s.couponCard, expired && s.couponCardExpired]}>
+            <View style={s.couponHeader}>
+                <Text style={[s.couponTitle, expired && { color: '#64748b' }]}>{coupon.titulo}</Text>
+                {coupon.is_premium && <FontAwesome name="star" size={16} color="#f59e0b" />}
+            </View>
+
+            {expired && (
+                <View style={s.expiredPill}>
+                    <FontAwesome name="hourglass-end" size={11} color="#b45309" />
+                    <Text style={s.expiredPillText}>Expirado</Text>
+                </View>
+            )}
+
+            <View style={s.couponMetaRow}>
+                {coupon.valor_original != null && (
+                    <Text style={s.couponMetaText}>
+                        <FontAwesome name="tag" size={12} color="#64748b" />{'  '}
+                        R$ {Number(coupon.valor_original).toFixed(2).replace('.', ',')}
+                    </Text>
+                )}
+                <Text style={s.couponMetaText}>
+                    <FontAwesome name="calendar" size={12} color="#64748b" />{'  '}
+                    {expired ? 'expirou em ' : 'até '}
+                    {new Date(coupon.data_validade).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
+                </Text>
+            </View>
+
+            <View style={s.couponStats}>
+                <View style={s.statBox}>
+                    <Text style={s.statBoxVal}>{coupon.desconto_percentual}%</Text>
+                    <Text style={s.statBoxLbl}>Desconto</Text>
+                </View>
+                <View style={s.statBox}>
+                    <Text style={s.statBoxVal}>{coupon.redemption_count}</Text>
+                    <Text style={s.statBoxLbl}>Resgates</Text>
+                </View>
+            </View>
+
+            <View style={s.actionsRow}>
+                <TouchableOpacity style={[s.actionBtn, s.actionBtnPrimary]} onPress={onEdit} activeOpacity={0.8}>
+                    <FontAwesome name={expired ? 'refresh' : 'pencil'} size={13} color="#0d9488" />
+                    <Text style={s.actionBtnPrimaryText}>{expired ? 'Reativar' : 'Editar'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[s.actionBtn, s.actionBtnDanger]} onPress={onDelete} activeOpacity={0.8}>
+                    <FontAwesome name="trash-o" size={13} color="#dc2626" />
+                    <Text style={s.actionBtnDangerText}>Excluir</Text>
+                </TouchableOpacity>
+            </View>
+        </View>
+    );
+}
+
 const s = StyleSheet.create({
     headerInfo: {
         flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff',
@@ -352,8 +498,9 @@ const s = StyleSheet.create({
     },
     storeIcon: {
         width: 44, height: 44, borderRadius: 14, backgroundColor: '#f0fdfa',
-        justifyContent: 'center', alignItems: 'center', marginRight: 16,
+        justifyContent: 'center', alignItems: 'center', marginRight: 16, overflow: 'hidden',
     },
+    storeLogoImg: { width: '100%', height: '100%', resizeMode: 'cover' },
     storeNameDark: { color: '#0f172a', fontWeight: '800', fontSize: 18, },
     storeStatusDark: { color: '#0d9488', fontSize: 12, fontWeight: '700', marginTop: 2, },
     retryBtn: {
@@ -416,9 +563,37 @@ const s = StyleSheet.create({
         backgroundColor: '#fff', borderRadius: 20, padding: 20, marginBottom: 14,
         borderWidth: 1.5, borderColor: '#f1f5f9', elevation: 3, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, shadowOffset: {width:0, height:4}
     },
-    couponHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+    couponCardExpired: {
+        backgroundColor: '#f8fafc', borderColor: '#e2e8f0',
+    },
+    expiredPill: {
+        flexDirection: 'row', alignItems: 'center', gap: 6,
+        alignSelf: 'flex-start',
+        backgroundColor: '#fef3c7', paddingHorizontal: 10, paddingVertical: 4,
+        borderRadius: 10, marginBottom: 10,
+    },
+    expiredPillText: { color: '#b45309', fontWeight: '800', fontSize: 11, letterSpacing: 0.3 },
+    actionsRow: {
+        flexDirection: 'row', gap: 10, marginTop: 14,
+    },
+    actionBtn: {
+        flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+        paddingVertical: 10, borderRadius: 12, gap: 8, borderWidth: 1,
+    },
+    actionBtnPrimary: {
+        backgroundColor: '#f0fdfa', borderColor: '#ccfbf1',
+    },
+    actionBtnPrimaryText: { color: '#0d9488', fontWeight: '800', fontSize: 13 },
+    actionBtnDanger: {
+        backgroundColor: '#fef2f2', borderColor: '#fecaca',
+    },
+    actionBtnDangerText: { color: '#dc2626', fontWeight: '800', fontSize: 13 },
+    couponHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
     couponTitle: { fontSize: 16, fontWeight: '800', color: '#1e293b', flex: 1, paddingRight: 10 },
-    
+
+    couponMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 14 },
+    couponMetaText: { fontSize: 12.5, color: '#64748b', fontWeight: '600' },
+
     couponStats: { flexDirection: 'row', gap: 12 },
     statBox: {
         flex: 1, backgroundColor: '#f8fafc', borderRadius: 14, padding: 12, alignItems: 'center',

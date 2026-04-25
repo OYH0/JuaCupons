@@ -1,15 +1,58 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Modal, TextInput, FlatList } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { supabase } from '@/lib/supabase';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
-import { LinearGradient } from 'expo-linear-gradient';
+import ProfileHero from '../../components/ProfileHero';
 import { useProfile } from '@/hooks/use-profile';
+import { useSubscription } from '@/hooks/use-subscription';
 
 export default function ProfileScreen() {
     const { session, profile, loading, errorMsg, reload } = useProfile();
+    const { isActive: hasActiveSubscription } = useSubscription();
     const router = useRouter();
+    const [totalSaved, setTotalSaved] = useState(0);
+
+    const fetchSavings = useCallback(async (userId: string) => {
+        const { data: redeemed } = await supabase
+            .from('user_coupons')
+            .select('coupons (valor_original, desconto_percentual)')
+            .eq('id_usuario', userId)
+            .eq('status', 'resgatado');
+
+        const total = (redeemed ?? []).reduce((acc: number, r: any) => {
+            const c = r.coupons;
+            if (!c?.valor_original || !c?.desconto_percentual) return acc;
+            return acc + (Number(c.valor_original) * Number(c.desconto_percentual)) / 100;
+        }, 0);
+        setTotalSaved(total);
+    }, []);
+
+    useEffect(() => {
+        const userId = session?.user?.id;
+        if (!userId) {
+            setTotalSaved(0);
+            return;
+        }
+        fetchSavings(userId);
+        const channel = supabase.channel(`profile-savings-${userId}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'user_coupons', filter: `id_usuario=eq.${userId}` },
+                () => fetchSavings(userId)
+            )
+            .subscribe();
+        return () => { supabase.removeChannel(channel); };
+    }, [session?.user?.id, fetchSavings]);
+
+    useFocusEffect(
+        useCallback(() => {
+            const userId = session?.user?.id;
+            if (userId) fetchSavings(userId);
+        }, [session?.user?.id, fetchSavings])
+    );
 
     const handleEditProfile = () => {
         if (!session) {
@@ -35,80 +78,60 @@ export default function ProfileScreen() {
     }
 
     const userName = profile?.nome || session?.user?.email?.split('@')[0] || 'Usuário';
+    const displayName = session ? userName : 'Visitante';
+    const subtitle = session ? session.user?.email : 'Entre para acessar todos os recursos';
+
+    const pointsBadge = session && profile ? (
+        <View style={s.pointsBadge}>
+            <FontAwesome name="star" size={11} color="#92400e" />
+            <Text style={s.pointsText}>{profile.pontos_masters} Jua Points</Text>
+        </View>
+    ) : null;
 
     return (
-        <AnimatedHeaderLayout
-            title="Perfil"
-            maxHeight={session ? 190 : 170}
-            headerExtra={
-                <View>
-                    <View style={s.profileRow}>
-                        <View style={s.avatar}>
-                            <FontAwesome name="user" size={30} color={session ? "#0d9488" : "#9ca3af"} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            {errorMsg ? (
-                                <View>
-                                    <Text style={s.errorText}>{errorMsg}</Text>
-                                    <TouchableOpacity onPress={reload}>
-                                        <Text style={s.retryLink}>Tentar novamente</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            ) : (
-                                <>
-                                    <Text style={s.userName}>
-                                        {session ? userName : 'Faça login'}
-                                    </Text>
-                                    {session && profile && (
-                                        <View style={s.pointsBadge}>
-                                            <Text style={s.pointsText}>⭐ {profile.pontos_masters} Jua Points</Text>
-                                        </View>
-                                    )}
-                                    <TouchableOpacity onPress={() => !session ? router.push('/login' as any) : handleEditProfile()}>
-                                        <Text style={s.manageText}>
-                                            {session ? 'Gerenciar Conta >' : 'Entrar ou criar conta >'}
-                                        </Text>
-                                    </TouchableOpacity>
-                                </>
-                            )}
-                        </View>
-                    </View>
-                </View>
-            }
-        >
-            {/* List Options */}
-            <View style={{ paddingHorizontal: 20, marginTop: 20 }}>
-                {/* Promo Banner */}
-                <TouchableOpacity style={s.promoBanner} activeOpacity={0.8}>
-                    <LinearGradient
-                        colors={['#fbbf24', '#f59e0b']}
-                        style={s.promoIcon}
+        <AnimatedHeaderLayout noTopInset>
+            <StatusBar style="light" />
+            <ProfileHero
+                flat
+                name={displayName}
+                subtitle={subtitle}
+                badge={pointsBadge}
+                avatarIcon="user"
+                primaryActionLabel={session ? 'Ver meu perfil' : 'Entrar ou criar conta'}
+                onPrimaryAction={() => !session ? router.push('/login' as any) : handleEditProfile()}
+                errorMsg={errorMsg}
+                onRetry={reload}
+            />
+
+            <View style={s.content}>
+                {session && (
+                    <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={() => router.push({ pathname: '/(tabs)/wallet', params: { tab: 'resgatado' } } as any)}
+                        style={s.savingsCard}
                     >
-                        <FontAwesome name="star" size={22} color="#ffffff" />
-                    </LinearGradient>
-                    <View style={{ flex: 1 }}>
-                        <Text style={s.promoTitle}>Clube JuaCupons</Text>
-                        <Text style={s.promoSub}>Vantagens exclusivas e mais descontos!</Text>
-                    </View>
-                    <FontAwesome name="angle-right" size={20} color="#94a3b8" />
-                </TouchableOpacity>
-                
-                <View style={{ backgroundColor: '#ffffff', borderRadius: 24, padding: 12, borderWidth: 1, borderColor: '#f1f5f9' }}>
-                    <ListItem 
-                        icon="bell-o" 
-                        title="Notificações" 
-                        onPress={() => router.push('/notificacoes' as any)} 
-                    />
-                    <ListItem 
-                        icon="user-o" 
-                        title="Meus Dados" 
-                        onPress={handleEditProfile} 
-                    />
-                    <ListItem 
-                        icon="ticket" 
-                        title="Meus Cupons" 
-                        onPress={() => router.push('/(tabs)/wallet' as any)} 
-                    />
+                        <View style={{ flex: 1 }}>
+                            <Text style={s.savingsLabel}>Economia total</Text>
+                            <Text style={s.savingsValue}>
+                                R$ {totalSaved.toFixed(2).replace('.', ',')}
+                            </Text>
+                        </View>
+                        <FontAwesome name="angle-right" size={24} color="#94a3b8" />
+                    </TouchableOpacity>
+                )}
+
+                <View style={s.menuList}>
+                    {session && (
+                        <ListItem
+                            icon={hasActiveSubscription ? 'check-circle' : 'star'}
+                            title={hasActiveSubscription ? 'Minha Assinatura' : 'Assinar JuaCupons'}
+                            badge={hasActiveSubscription ? undefined : 'NOVO'}
+                            onPress={() => router.push('/assinatura' as any)}
+                        />
+                    )}
+                    <ListItem icon="bell-o" title="Notificações" onPress={() => router.push('/notificacoes' as any)} />
+                    <ListItem icon="user-o" title="Meus Dados" onPress={handleEditProfile} />
+                    <ListItem icon="ticket" title="Meus Cupons" onPress={() => router.push('/(tabs)/wallet' as any)} />
                     <ListItem
                         icon="heart-o"
                         title="Lojas Favoritas"
@@ -131,12 +154,7 @@ export default function ProfileScreen() {
                     />
 
                     {session && (
-                        <ListItem
-                            icon="sign-out"
-                            title="Sair da Conta"
-                            isDanger
-                            onPress={handleLogout}
-                        />
+                        <ListItem icon="sign-out" title="Sair da Conta" isDanger isLast onPress={handleLogout} />
                     )}
                 </View>
             </View>
@@ -150,17 +168,18 @@ interface ListItemProps {
     badge?: string;
     onPress?: () => void;
     isDanger?: boolean;
+    isLast?: boolean;
 }
 
-function ListItem({ icon, title, badge, onPress, isDanger }: ListItemProps) {
+function ListItem({ icon, title, badge, onPress, isDanger, isLast }: ListItemProps) {
     return (
         <TouchableOpacity
             onPress={onPress}
-            style={s.listItem}
+            style={[s.listItem, isLast && { borderBottomWidth: 0 }]}
             activeOpacity={0.65}
         >
             <View style={[s.listIconWrap, isDanger && { backgroundColor: '#fef2f2' }]}>
-                <FontAwesome name={icon} size={18} color={isDanger ? "#ef4444" : "#0d9488"} />
+                <FontAwesome name={icon} size={18} color={isDanger ? '#ef4444' : '#0d9488'} />
             </View>
             <Text style={[s.listTitle, isDanger && { color: '#ef4444', fontWeight: '700' }]}>
                 {title}
@@ -170,88 +189,80 @@ function ListItem({ icon, title, badge, onPress, isDanger }: ListItemProps) {
                     <Text style={s.listBadgeText}>{badge}</Text>
                 </View>
             )}
-            <FontAwesome name="angle-right" size={18} color={isDanger ? "#fca5a5" : "#d1d5db"} />
+            <FontAwesome name="angle-right" size={18} color={isDanger ? '#fca5a5' : '#d1d5db'} />
         </TouchableOpacity>
     );
 }
 
 const s = StyleSheet.create({
-    // Profile header
-    profileRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20, marginTop: 4 },
-    avatar: {
-        width: 60, height: 60, borderRadius: 20, backgroundColor: '#ffffff',
-        justifyContent: 'center', alignItems: 'center', marginRight: 16,
-        shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.1, shadowRadius: 6, elevation: 4,
-    },
-    userName: { fontSize: 24, fontWeight: '800', color: '#ffffff', letterSpacing: -0.3 },
+    content: { paddingHorizontal: 20, marginTop: 16 },
     pointsBadge: {
-        backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 10,
-        paddingHorizontal: 10, paddingVertical: 4, alignSelf: 'flex-start', marginTop: 4,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: '#fef3c7',
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 5,
     },
-    pointsText: { color: '#fef3c7', fontWeight: '700', fontSize: 13 },
-    manageText: { color: 'rgba(204,251,241,0.9)', marginTop: 6, fontWeight: '500', fontSize: 13 },
-    errorText: { color: '#fecaca', fontWeight: '700', marginBottom: 4 },
-    retryLink: { color: '#ffffff', textDecorationLine: 'underline' },
-
-    // Promo
-    promoBanner: {
-        flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff',
-        borderRadius: 20, padding: 16, borderWidth: 1, borderColor: '#e2e8f0',
-        marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 3,
+    pointsText: { color: '#92400e', fontWeight: '800', fontSize: 12 },
+    savingsCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#ffffff',
+        borderRadius: 20,
+        paddingVertical: 18,
+        paddingHorizontal: 20,
+        borderWidth: 1,
+        borderColor: '#e2e8f0',
+        marginBottom: 16,
+        shadowColor: '#0f172a',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.05,
+        shadowRadius: 10,
+        elevation: 3,
     },
-    promoIcon: {
-        width: 48, height: 48, borderRadius: 16, justifyContent: 'center', alignItems: 'center',
-        marginRight: 14, shadowColor: '#f59e0b', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 6, elevation: 4,
+    savingsLabel: {
+        color: '#64748b',
+        fontSize: 13,
+        fontWeight: '700',
+        letterSpacing: 0.2,
     },
-    promoTitle: { fontWeight: '800', color: '#1f2937', fontSize: 15 },
-    promoSub: { color: '#64748b', fontSize: 12, marginTop: 2 },
-
-    // List items
-    listItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+    savingsValue: {
+        color: '#0f172a',
+        fontSize: 28,
+        fontWeight: '900',
+        letterSpacing: -0.8,
+        marginTop: 4,
+    },
+    menuList: {
+        paddingHorizontal: 4,
+    },
+    listItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 16,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#e2e8f0',
+    },
     listIconWrap: {
-        width: 36, height: 36, borderRadius: 12, backgroundColor: '#f0fdfa',
-        justifyContent: 'center', alignItems: 'center', marginRight: 14,
+        width: 36,
+        height: 36,
+        borderRadius: 12,
+        backgroundColor: '#f0fdfa',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginRight: 14,
     },
     listTitle: { flex: 1, fontSize: 15, color: '#374151', fontWeight: '600' },
     listBadge: {
-        backgroundColor: '#ef4444', borderRadius: 10, width: 22, height: 22,
-        justifyContent: 'center', alignItems: 'center', marginRight: 10,
+        backgroundColor: '#ef4444',
+        borderRadius: 10,
+        width: 22,
+        height: 22,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginRight: 10,
     },
     listBadgeText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
-
-    // Modals
-    modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-    modalCard: {
-        backgroundColor: '#ffffff', borderTopLeftRadius: 28, borderTopRightRadius: 28,
-        padding: 24, paddingTop: 12,
-    },
-    modalHandle: { width: 40, height: 5, backgroundColor: '#d1d5db', borderRadius: 3, alignSelf: 'center', marginBottom: 20 },
-    modalTitle: { fontSize: 22, fontWeight: '800', color: '#1f2937', marginBottom: 20 },
-    modalLabel: { color: '#6b7280', fontWeight: '600', fontSize: 13, marginBottom: 6, marginTop: 12 },
-    modalInput: {
-        backgroundColor: '#f8fafc', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14,
-        fontSize: 16, color: '#1f2937', fontWeight: '600', borderWidth: 1, borderColor: '#e2e8f0',
-    },
-    modalEmailBox: {
-        backgroundColor: '#f1f5f9', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14,
-    },
-    modalEmailText: { color: '#64748b', fontSize: 15, fontWeight: '500' },
-    saveBtn: {
-        backgroundColor: '#0d9488', borderRadius: 16, paddingVertical: 16, alignItems: 'center',
-        marginTop: 24, shadowColor: '#0d9488', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 6,
-    },
-    saveBtnText: { color: '#ffffff', fontWeight: '800', fontSize: 16 },
-    cancelBtn: { alignItems: 'center', paddingVertical: 16 },
-    cancelText: { color: '#6b7280', fontWeight: '600', fontSize: 15 },
-
-    // Notifications
-    notifSheet: {
-        backgroundColor: '#ffffff', borderTopLeftRadius: 28, borderTopRightRadius: 28,
-        maxHeight: '75%', paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24,
-    },
-    notifHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-    notifItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-    notifIconWrap: { width: 42, height: 42, borderRadius: 14, justifyContent: 'center', alignItems: 'center', marginRight: 14 },
-    notifItemTitle: { color: '#1f2937', fontWeight: '700', fontSize: 14, marginBottom: 2 },
-    notifItemSub: { color: '#6b7280', fontSize: 12, fontWeight: '500' },
 });

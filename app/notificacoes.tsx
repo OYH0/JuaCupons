@@ -31,7 +31,6 @@ export default function NotificacoesScreen() {
         const { data: expiringCoupons } = await supabase
           .from('coupons')
           .select('id, titulo, data_validade, stores (nome)')
-          .gt('quantidade_disponivel', 0)
           .lte('data_validade', threeDaysFromNow)
           .gte('data_validade', now.toISOString())
           .limit(10);
@@ -53,7 +52,7 @@ export default function NotificacoesScreen() {
         const { data: newCoupons } = await supabase
           .from('coupons')
           .select('id, titulo, stores (nome)')
-          .gt('quantidade_disponivel', 0)
+          .gt('data_validade', now.toISOString())
           .limit(10); // Ignoring created_at because of previous bug
 
         if (newCoupons) {
@@ -102,9 +101,8 @@ export default function NotificacoesScreen() {
         <FlatList
           data={notifications}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={{ padding: 20 }}
           renderItem={({ item }) => (
-            <View style={s.card}>
+            <View style={s.row}>
               <View style={[s.iconWrap, { backgroundColor: item.color + '15' }]}>
                 <FontAwesome name={item.icon as any} size={22} color={item.color} />
               </View>
@@ -141,20 +139,14 @@ const s = StyleSheet.create({
   centerBox: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   emptyBox: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16 },
   emptyText: { color: '#64748b', fontSize: 16, fontWeight: '500' },
-  card: {
+  row: {
     backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 16,
-    marginBottom: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#f1f5f9'
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
   },
   iconWrap: {
     width: 48, height: 48, borderRadius: 16,

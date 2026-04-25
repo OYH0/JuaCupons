@@ -61,7 +61,7 @@ export default function LoginScreen() {
                     .from('profiles')
                     .select('tipo_usuario')
                     .eq('id', authData.session.user.id)
-                    .single();
+                    .maybeSingle();
 
                 if (profile?.tipo_usuario === 'lojista') {
                     router.replace('/(lojista)');
@@ -129,15 +129,6 @@ export default function LoginScreen() {
                     >
                         <Text className="text-teal-700 font-bold text-lg">Criar conta</Text>
                     </TouchableOpacity>
-
-                    {__DEV__ && (
-                        <View className="bg-teal-50 p-4 rounded-xl border border-teal-100">
-                            <Text className="text-teal-800 font-bold text-center mb-1">Contas de Teste</Text>
-                            <Text className="text-teal-700 text-center text-sm">cliente@juacupons.com</Text>
-                            <Text className="text-teal-700 text-center text-sm">lojista@juacupons.com</Text>
-                            <Text className="text-teal-600 text-center text-sm font-bold mt-1">Senha: dummy123</Text>
-                        </View>
-                    )}
                 </View>
             </View>
         );

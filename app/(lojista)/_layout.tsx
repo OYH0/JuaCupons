@@ -60,7 +60,7 @@ export default function LojistaLayout() {
       />
       <Tabs.Screen
         name="criar-cupom"
-        options={{ href: null }}
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
       />
       <Tabs.Screen
         name="profile"
@@ -75,19 +75,23 @@ export default function LojistaLayout() {
       />
       <Tabs.Screen
         name="configurar-local"
-        options={{ href: null }}
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
       />
       <Tabs.Screen
         name="configurar-loja"
-        options={{ href: null }}
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
       />
       <Tabs.Screen
         name="credenciamento"
-        options={{ href: null }}
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
       />
       <Tabs.Screen
         name="notificacoes"
-        options={{ href: null }}
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
+      />
+      <Tabs.Screen
+        name="publicidade"
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
       />
     </Tabs>
   );

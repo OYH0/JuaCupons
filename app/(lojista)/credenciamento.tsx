@@ -1,22 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, Alert, StyleSheet, ScrollView, Image } from 'react-native';
-import { supabase } from '@/lib/supabase';
+import { View, Text, TouchableOpacity, ActivityIndicator, Alert, StyleSheet, Image } from 'react-native';
+import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { uploadImage } from '@/lib/imageUpload';
-
-// Mask CNPJ
-function formatandoCNPJ(v: string) {
-    v = v.replace(/\D/g, "");
-    v = v.replace(/^(\d{2})(\d)/, "$1.$2");
-    v = v.replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3");
-    v = v.replace(/\.(\d{3})(\d)/, ".$1/$2");
-    v = v.replace(/(\d{4})(\d)/, "$1-$2");
-    return v;
-}
+import { formatCNPJ } from '@/lib/formatters';
 
 export default function CredenciamentoScreen() {
     const router = useRouter();
@@ -24,9 +15,6 @@ export default function CredenciamentoScreen() {
     const [saving, setSaving] = useState(false);
     const [storeData, setStoreData] = useState<any>(null);
 
-    const [form, setForm] = useState({
-        cnpj: '',
-    });
     const [documentoUri, setDocumentoUri] = useState<string | null>(null);
 
     useEffect(() => {
@@ -36,7 +24,8 @@ export default function CredenciamentoScreen() {
     async function carregarLoja() {
         setLoading(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
             if (!user) return;
 
             const { data: store, error } = await supabase
@@ -47,10 +36,9 @@ export default function CredenciamentoScreen() {
                 .maybeSingle();
 
             if (error) throw error;
-            
+
             if (store) {
                 setStoreData(store);
-                if (store.cnpj) setForm({ cnpj: store.cnpj });
             } else {
                 Alert.alert('Aviso', 'Loja não encontrada. Crie sua loja primeiro.');
                 router.back();
@@ -83,12 +71,6 @@ export default function CredenciamentoScreen() {
 
     const handleSave = async () => {
         if (!storeData?.id) return;
-        
-        const cleanCnpj = form.cnpj.replace(/\D/g, '');
-        if (cleanCnpj.length !== 14) {
-            Alert.alert('Atenção', 'Informe um CNPJ válido (14 dígitos).');
-            return;
-        }
 
         if (!documentoUri && !storeData.documento_url) {
             Alert.alert('Atenção', 'É obrigatório enviar uma foto do documento (RG ou CNH) com o seu rosto.');
@@ -112,9 +94,8 @@ export default function CredenciamentoScreen() {
             }
 
             const { error } = await supabase.from('stores').update({
-                cnpj: form.cnpj,
                 documento_url: uploadedDocUrl,
-                status_verificacao: 'em_analise' // muda para em análise!
+                status_verificacao: 'em_analise'
             }).eq('id', storeData.id);
 
             if (error) throw error;
@@ -144,16 +125,25 @@ export default function CredenciamentoScreen() {
     const isEmAnalise = status_verificacao === 'em_analise';
     const isRejeitada = status_verificacao === 'rejeitada';
 
+    const canSubmit = !isAprovado && !isEmAnalise;
+
     return (
         <AnimatedHeaderLayout
             title="Credenciamento"
-            rightComponent={
-                <TouchableOpacity onPress={() => router.back()}>
-                    <FontAwesome name="times" size={24} color="#ffffff" />
+            showHeader
+            footer={canSubmit ? (
+                <TouchableOpacity
+                    style={[s.saveBtn, saving && { opacity: 0.7 }]}
+                    onPress={handleSave}
+                    disabled={saving}
+                >
+                    <LinearGradient colors={['#0d9488', '#0f766e'] as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.saveGradient}>
+                        {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Enviar para Análise</Text>}
+                    </LinearGradient>
                 </TouchableOpacity>
-            }
+            ) : null}
         >
-            <ScrollView style={{ paddingHorizontal: 20, paddingTop: 16 }}>
+            <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
                 <View style={s.card}>
                     <Text style={s.title}>Verificação da Loja</Text>
                     <Text style={s.subtitle}>
@@ -179,18 +169,17 @@ export default function CredenciamentoScreen() {
                                 </View>
                             )}
 
-                            <Text style={s.label}>1. Informação Oficial (CNPJ) *</Text>
-                            <TextInput
-                                style={s.input}
-                                placeholder="00.000.000/0000-00"
-                                placeholderTextColor="#9ca3af"
-                                keyboardType="numeric"
-                                maxLength={18}
-                                value={form.cnpj}
-                                onChangeText={t => setForm({ ...form, cnpj: formatandoCNPJ(t) })}
-                            />
+                            {storeData?.cnpj ? (
+                                <>
+                                    <Text style={s.label}>1. Informação Oficial (CNPJ)</Text>
+                                    <View style={s.readonlyBox}>
+                                        <FontAwesome name="building" size={16} color="#0d9488" />
+                                        <Text style={s.readonlyText}>{formatCNPJ(storeData.cnpj)}</Text>
+                                    </View>
+                                </>
+                            ) : null}
 
-                            <Text style={s.label}>2. Foto do Rosto + CNH/RG *</Text>
+                            <Text style={s.label}>{storeData?.cnpj ? '2' : '1'}. Foto do Rosto + CNH/RG *</Text>
                             <Text style={{ fontSize: 13, color: '#6b7280', marginBottom: 12 }}>
                                 Pegue seu documento oficial, segure ao lado do seu rosto e tire uma foto nítida. 
                                 Nós os usamos apenas para validação legal.
@@ -198,7 +187,7 @@ export default function CredenciamentoScreen() {
 
                             <TouchableOpacity style={s.uploadBox} onPress={pickDocumento}>
                                 {documentoUri || documento_url ? (
-                                    <Image source={{ uri: documentoUri || documento_url }} style={s.uploadedImage} />
+                                    <Image source={{ uri: documentoUri || resolveStorageUrl(documento_url) }} style={s.uploadedImage} />
                                 ) : (
                                     <>
                                         <FontAwesome name="camera" size={32} color="#0d9488" />
@@ -207,31 +196,18 @@ export default function CredenciamentoScreen() {
                                 )}
                             </TouchableOpacity>
 
-                            <TouchableOpacity 
-                                style={[s.saveBtn, saving && { opacity: 0.7 }]} 
-                                onPress={handleSave} 
-                                disabled={saving}
-                            >
-                                <LinearGradient colors={['#0d9488', '#0f766e'] as any} start={{x: 0, y: 0}} end={{x: 1, y: 0}} style={s.saveGradient}>
-                                    {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Enviar para Análise</Text>}
-                                </LinearGradient>
-                            </TouchableOpacity>
                         </>
                     )}
 
                 </View>
-            </ScrollView>
+            </View>
         </AnimatedHeaderLayout>
     );
 }
 
 const s = StyleSheet.create({
     card: {
-        backgroundColor: '#fff',
-        borderRadius: 20,
-        padding: 24,
-        elevation: 4,
-        shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 10,
+        backgroundColor: 'transparent',
         marginBottom: 30,
     },
     title: {
@@ -244,11 +220,21 @@ const s = StyleSheet.create({
         fontSize: 14, fontWeight: '700', color: '#374151', marginBottom: 8,
     },
     input: {
-        backgroundColor: '#f8fafc',
+        backgroundColor: '#ffffff',
         borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 14,
         paddingHorizontal: 16, paddingVertical: 14,
         fontSize: 15, color: '#1f2937', fontWeight: '500',
         marginBottom: 20,
+    },
+    readonlyBox: {
+        flexDirection: 'row', alignItems: 'center',
+        backgroundColor: '#f0fdfa',
+        borderWidth: 1.5, borderColor: '#ccfbf1', borderRadius: 14,
+        paddingHorizontal: 16, paddingVertical: 14,
+        marginBottom: 20, gap: 10,
+    },
+    readonlyText: {
+        fontSize: 15, color: '#0f766e', fontWeight: '700',
     },
     uploadBox: {
         height: 140,

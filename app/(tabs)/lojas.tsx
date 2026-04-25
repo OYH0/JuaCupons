@@ -1,29 +1,16 @@
 import { supabase } from '@/lib/supabase';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, Text, TextInput, TouchableOpacity, View, Dimensions, FlatList } from 'react-native';
-import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
-import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, TextInput, TouchableOpacity, View, FlatList } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
+import { useCategories } from '@/hooks/use-categories';
+import { fetchCouponCounts } from '@/lib/couponCounts';
+import StoreListCard from '@/components/StoreListCard';
 
-const { width } = Dimensions.get('window');
-const CARD_WIDTH = (width - 52) / 2;
-
-const filterCategories = [
+const STATIC_FILTERS = [
     { name: 'Todas', icon: 'th-large', color: '#64748b' },
     { name: 'Meus Favoritos', icon: 'heart', color: '#ef4444' },
-    { name: 'Supermercado', icon: 'shopping-cart', color: '#ea580c' },
-    { name: 'Automotivo', icon: 'car', color: '#2563eb' },
-    { name: 'Saúde', icon: 'heartbeat', color: '#0d9488' },
-    { name: 'Padarias', icon: 'coffee', color: '#9333ea' },
-];
-
-const CARD_COLORS = [
-    ['#0f766e', '#14b8a6'],
-    ['#1e40af', '#3b82f6'],
-    ['#9333ea', '#a855f7'],
-    ['#b91c1c', '#ef4444'],
-    ['#ca8a04', '#eab308'],
 ];
 
 interface Store {
@@ -38,12 +25,20 @@ interface Store {
 
 export default function LojasScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
+    const { categories } = useCategories();
     const params = useLocalSearchParams<{ filter?: string }>();
+
+    const filterCategories = useMemo(
+        () => [...STATIC_FILTERS, ...categories.map(c => ({ name: c.name, icon: c.icon as string, color: c.color }))],
+        [categories]
+    );
     const [stores, setStores] = useState<Store[]>([]);
     const [loading, setLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [activeFilter, setActiveFilter] = useState(params.filter || 'Todas');
+    const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
     useEffect(() => {
         if (params.filter) {
@@ -51,7 +46,17 @@ export default function LojasScreen() {
         }
     }, [params.filter]);
 
-    const fetchStores = async () => {
+    useEffect(() => {
+        supabase.auth.getSession().then(({ data: { session } }) => {
+            setCurrentUserId(session?.user?.id ?? null);
+        });
+        const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
+            setCurrentUserId(session?.user?.id ?? null);
+        });
+        return () => sub.subscription.unsubscribe();
+    }, []);
+
+    const fetchStores = async (userId: string | null) => {
         setLoading(true);
         setErrorMsg(null);
         try {
@@ -61,35 +66,20 @@ export default function LojasScreen() {
                 .order('nome', { ascending: true });
             if (error) throw error;
 
-            // Fetch coupon counts
             const storeIds = (data || []).map(s => s.id);
-            let couponCounts: Record<string, number> = {};
-            if (storeIds.length > 0) {
-                const { data: couponsData } = await supabase
-                    .from('coupons')
-                    .select('id_loja')
-                    .in('id_loja', storeIds)
-                    .gt('quantidade_disponivel', 0);
-                if (couponsData) {
-                    couponsData.forEach((c: any) => {
-                        couponCounts[c.id_loja] = (couponCounts[c.id_loja] || 0) + 1;
-                    });
-                }
-            }
+            const couponCounts = await fetchCouponCounts(storeIds);
 
-            // Fetch favorites if user is logged in
             let favSet = new Set<string>();
-            const { data: { session } } = await supabase.auth.getSession();
-            if (session?.user) {
+            if (userId) {
                 const { data: favs } = await supabase
                     .from('store_favorites')
                     .select('id_loja')
-                    .eq('id_usuario', session.user.id);
+                    .eq('id_usuario', userId);
                 if (favs) favs.forEach(f => favSet.add(f.id_loja));
             }
 
-            setStores((data || []).map(s => ({ 
-                ...s, 
+            setStores((data || []).map(s => ({
+                ...s,
                 coupon_count: couponCounts[s.id] || 0,
                 isFavorite: favSet.has(s.id)
             })));
@@ -101,8 +91,24 @@ export default function LojasScreen() {
     };
 
     useEffect(() => {
-        fetchStores();
-    }, []);
+        fetchStores(currentUserId);
+
+        if (!currentUserId) return;
+        const channel = supabase.channel(`lojas-favs-${currentUserId}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'store_favorites', filter: `id_usuario=eq.${currentUserId}` },
+                () => fetchStores(currentUserId)
+            )
+            .subscribe();
+        return () => { supabase.removeChannel(channel); };
+    }, [currentUserId]);
+
+    useFocusEffect(
+        useCallback(() => {
+            fetchStores(currentUserId);
+        }, [currentUserId])
+    );
 
     // Filter and search
     const filtered = stores.filter(s => {
@@ -118,64 +124,17 @@ export default function LojasScreen() {
         return matchesSearch && matchesFilter;
     });
 
-    const renderStoreCard = ({ item, index }: { item: Store; index: number }) => {
-        const gradientColors = CARD_COLORS[index % CARD_COLORS.length];
-        return (
-            <TouchableOpacity
-                style={s.storeCard}
-                activeOpacity={0.85}
-                onPress={() => router.push(('/loja/' + item.id) as any)}
-            >
-                {/* Top gradient accent */}
-                <LinearGradient
-                    colors={gradientColors as unknown as string[]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={s.cardTopAccent}
-                />
-
-                {/* Logo */}
-                <View style={s.cardLogoWrap}>
-                    {item.logo_url ? (
-                        <Image source={{ uri: item.logo_url }} style={s.cardLogo} resizeMode="cover" />
-                    ) : (
-                        <LinearGradient
-                            colors={gradientColors as unknown as string[]}
-                            style={s.cardLogoPlaceholder}
-                        >
-                            <Text style={s.cardLogoLetter}>{item.nome.charAt(0)}</Text>
-                        </LinearGradient>
-                    )}
-                </View>
-
-                {/* Info */}
-                <Text style={s.cardName} numberOfLines={1}>{item.nome}</Text>
-
-                <View style={s.cardCategoryRow}>
-                    <View style={[s.cardCategoryBadge, { backgroundColor: gradientColors[1] + '18' }]}>
-                        <Text style={[s.cardCategoryText, { color: gradientColors[0] }]} numberOfLines={1}>
-                            {item.categoria || 'Geral'}
-                        </Text>
-                    </View>
-                </View>
-
-                {item.coupon_count && item.coupon_count > 0 ? (
-                    <View style={s.couponCountRow}>
-                        <FontAwesome name="ticket" size={12} color="#0d9488" />
-                        <Text style={s.couponCountText}>{item.coupon_count} cupom{item.coupon_count > 1 ? 'ns' : ''}</Text>
-                    </View>
-                ) : (
-                    <View style={s.couponCountRow}>
-                        <FontAwesome name="ticket" size={12} color="#d1d5db" />
-                        <Text style={[s.couponCountText, { color: '#d1d5db' }]}>Sem cupons</Text>
-                    </View>
-                )}
-            </TouchableOpacity>
-        );
-    };
+    const renderStoreCard = ({ item }: { item: Store }) => (
+        <View style={{ marginBottom: 14 }}>
+            <StoreListCard
+                item={item}
+                onPress={(id) => router.push(('/loja/' + id) as any)}
+            />
+        </View>
+    );
 
     return (
-        <AnimatedHeaderLayout title="Lojas Parceiras">
+        <View style={[s.screen, { paddingTop: insets.top }]}>
             {/* Search Input */}
             <View style={s.searchContainer}>
                 <FontAwesome name="search" size={16} color="#94a3b8" style={{ marginRight: 10 }} />
@@ -229,34 +188,41 @@ export default function LojasScreen() {
                 <View style={s.centerBox}>
                     <FontAwesome name="exclamation-circle" size={40} color="#f87171" style={{ marginBottom: 16 }} />
                     <Text style={s.errorText}>{errorMsg}</Text>
-                    <TouchableOpacity onPress={fetchStores} style={s.retryBtn}>
+                    <TouchableOpacity onPress={() => fetchStores(currentUserId)} style={s.retryBtn}>
                         <Text style={s.retryText}>Tentar Novamente</Text>
                     </TouchableOpacity>
                 </View>
-            ) : filtered.length === 0 ? (
-                <View style={s.centerBox}>
-                    <FontAwesome name="search" size={48} color="#d1d5db" />
-                    <Text style={s.emptyText}>
-                        {search ? `Nenhuma loja para "${search}"` : 'Nenhuma loja nesta categoria.'}
-                    </Text>
-                </View>
             ) : (
-                <View style={s.gridContainer}>
-                    <Text style={s.resultCount}>{filtered.length} loja{filtered.length > 1 ? 's' : ''} encontrada{filtered.length > 1 ? 's' : ''}</Text>
-                    <View style={s.grid}>
-                        {filtered.map((item, index) => (
-                            <React.Fragment key={item.id}>
-                                {renderStoreCard({ item, index })}
-                            </React.Fragment>
-                        ))}
-                    </View>
-                </View>
+                <FlatList
+                    data={filtered}
+                    keyExtractor={(item) => item.id}
+                    renderItem={renderStoreCard}
+                    ListHeaderComponent={
+                        <Text style={s.resultCount}>
+                            {filtered.length} loja{filtered.length !== 1 ? 's' : ''} encontrada{filtered.length !== 1 ? 's' : ''}
+                        </Text>
+                    }
+                    ListEmptyComponent={
+                        <View style={s.centerBox}>
+                            <FontAwesome name="search" size={48} color="#d1d5db" />
+                            <Text style={s.emptyText}>
+                                {search ? `Nenhuma loja para "${search}"` : 'Nenhuma loja nesta categoria.'}
+                            </Text>
+                        </View>
+                    }
+                    contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 120 }}
+                    showsVerticalScrollIndicator={false}
+                />
             )}
-        </AnimatedHeaderLayout>
+        </View>
     );
 }
 
 const s = StyleSheet.create({
+    screen: {
+        flex: 1,
+        backgroundColor: '#f8fafc',
+    },
     // Search
     searchContainer: {
         flexDirection: 'row',
@@ -348,101 +314,11 @@ const s = StyleSheet.create({
         textAlign: 'center',
     },
 
-    // Grid
-    gridContainer: {
-        paddingHorizontal: 16,
-        paddingBottom: 100,
-    },
     resultCount: {
         color: '#6b7280',
         fontWeight: '600',
         fontSize: 13,
         marginBottom: 16,
         marginLeft: 4,
-    },
-    grid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-    },
-
-    // Store Card
-    storeCard: {
-        width: CARD_WIDTH,
-        backgroundColor: '#ffffff',
-        borderRadius: 24,
-        marginBottom: 16,
-        overflow: 'hidden',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.08,
-        shadowRadius: 16,
-        elevation: 5,
-        alignItems: 'center',
-        paddingBottom: 16,
-    },
-    cardTopAccent: {
-        width: '100%',
-        height: 6,
-    },
-    cardLogoWrap: {
-        width: 80,
-        height: 80,
-        borderRadius: 24,
-        backgroundColor: '#f1f5f9',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginTop: 20,
-        marginBottom: 14,
-        overflow: 'hidden',
-        borderWidth: 2,
-        borderColor: '#f1f5f9',
-    },
-    cardLogo: {
-        width: '100%',
-        height: '100%',
-    },
-    cardLogoPlaceholder: {
-        width: '100%',
-        height: '100%',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    cardLogoLetter: {
-        fontSize: 32,
-        fontWeight: '900',
-        color: '#ffffff',
-    },
-    cardName: {
-        color: '#1f2937',
-        fontSize: 15,
-        fontWeight: '800',
-        textAlign: 'center',
-        marginBottom: 8,
-        paddingHorizontal: 12,
-    },
-    cardCategoryRow: {
-        marginBottom: 8,
-    },
-    cardCategoryBadge: {
-        paddingHorizontal: 10,
-        paddingVertical: 3,
-        borderRadius: 8,
-    },
-    cardCategoryText: {
-        fontSize: 11,
-        fontWeight: '700',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
-    },
-    couponCountRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-    },
-    couponCountText: {
-        color: '#0d9488',
-        fontSize: 12,
-        fontWeight: '700',
     },
 });

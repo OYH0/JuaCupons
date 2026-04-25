@@ -28,9 +28,10 @@ export function useProfile(): UseProfileResult {
                 .from('profiles')
                 .select('nome, pontos_masters')
                 .eq('id', userId)
-                .single();
+                .maybeSingle();
             if (error) throw error;
             if (data) setProfile({ nome: data.nome, pontos_masters: data.pontos_masters });
+            else setProfile(null);
         } catch (err: any) {
             setErrorMsg(err?.message || 'Erro ao carregar perfil.');
         }
@@ -62,6 +63,21 @@ export function useProfile(): UseProfileResult {
             authListener.subscription.unsubscribe();
         };
     }, []);
+
+    // Realtime: reflete mudanças de nome/pontos_masters vindas do servidor
+    // (ex.: pontos concedidos após um resgate validado pelo lojista).
+    useEffect(() => {
+        const userId = session?.user?.id;
+        if (!userId) return;
+        const channel = supabase.channel(`profile-${userId}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
+                () => loadProfile(userId)
+            )
+            .subscribe();
+        return () => { supabase.removeChannel(channel); };
+    }, [session?.user?.id]);
 
     return { session, profile, loading, errorMsg, reload };
 }

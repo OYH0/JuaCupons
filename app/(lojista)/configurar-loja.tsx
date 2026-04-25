@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, Alert, StyleSheet, ScrollView, Image } from 'react-native';
-import { supabase } from '@/lib/supabase';
+import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { uploadImage } from '@/lib/imageUpload';
+import { formatCNPJ } from '@/lib/formatters';
 
 const CATEGORIAS_LOJA = [
     'Alimentação',
@@ -22,16 +23,6 @@ const CATEGORIAS_LOJA = [
     'Outros'
 ];
 
-function formatarCNPJ(v: string) {
-    v = v.replace(/\D/g, "");
-    v = v.replace(/^(\d{2})(\d)/, "$1.$2");
-    v = v.replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3");
-    v = v.replace(/\.(\d{3})(\d)/, ".$1/$2");
-    v = v.replace(/(\d{4})(\d)/, "$1-$2");
-    return v;
-}
-
-
 export default function ConfigurarLojaScreen() {
     const router = useRouter();
     const [loading, setLoading] = useState(true);
@@ -46,11 +37,14 @@ export default function ConfigurarLojaScreen() {
     });
     const [logoUri, setLogoUri] = useState<string | null>(null);
     const [existingLogoUrl, setExistingLogoUrl] = useState<string | null>(null);
+    const [bannerUri, setBannerUri] = useState<string | null>(null);
+    const [existingBannerUrl, setExistingBannerUrl] = useState<string | null>(null);
 
     useEffect(() => {
         async function loadStore() {
             try {
-                const { data: { user } } = await supabase.auth.getUser();
+                const { data: { session } } = await supabase.auth.getSession();
+                const user = session?.user;
                 if (!user) {
                     router.replace('/login' as any);
                     return;
@@ -58,7 +52,7 @@ export default function ConfigurarLojaScreen() {
 
                 const { data: storeData, error } = await supabase
                     .from('stores')
-                    .select('id, nome, categoria, endereco, cnpj, logo_url')
+                    .select('id, nome, categoria, endereco, cnpj, logo_url, banner_url')
                     .eq('id_lojista', user.id)
                     .limit(1)
                     .maybeSingle();
@@ -68,11 +62,12 @@ export default function ConfigurarLojaScreen() {
                     setStoreId(storeData.id);
                     setForm({
                         nome: storeData.nome || '',
-                        cnpj: storeData.cnpj ? formatarCNPJ(storeData.cnpj) : '',
+                        cnpj: storeData.cnpj ? formatCNPJ(storeData.cnpj) : '',
                         categoria: storeData.categoria || '',
                         endereco: storeData.endereco || '',
                     });
                     setExistingLogoUrl(storeData.logo_url);
+                    setExistingBannerUrl(storeData.banner_url);
                 }
             } catch (err: any) {
                 Alert.alert('Erro', err.message);
@@ -102,6 +97,25 @@ export default function ConfigurarLojaScreen() {
         }
     };
 
+    const pickBannerImage = async () => {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+            Alert.alert('Aviso', 'Precisamos de acesso à galeria para selecionar uma imagem.');
+            return;
+        }
+
+        const result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: [16, 9],
+            quality: 0.8,
+        });
+
+        if (!result.canceled && result.assets[0]) {
+            setBannerUri(result.assets[0].uri);
+        }
+    };
+
     const handleSave = async () => {
         if (!form.nome.trim()) {
             Alert.alert('Atenção', 'O nome da loja é obrigatório.');
@@ -110,71 +124,59 @@ export default function ConfigurarLojaScreen() {
 
         setSaving(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
             if (!user) {
                 Alert.alert('Sessão expirada', 'Faça login novamente para continuar.');
                 router.replace('/login' as any);
                 return;
             }
 
-            let uploadedLogoUrl = existingLogoUrl;
-
-            if (logoUri) {
-                const currentStoreId = storeId || user.id;
-                uploadedLogoUrl = await uploadImage({
-                    uri: logoUri,
-                    bucket: 'store-logos',
-                    path: `logos/${currentStoreId}_${Date.now()}`,
-                });
-            }
-
             const cleanCnpj = form.cnpj.replace(/\D/g, '');
 
-            if (storeId) {
-                // Loja já existe: atualizar
-                const { error } = await supabase.from('stores').update({
-                    nome: form.nome,
-                    cnpj: cleanCnpj || null,
-                    categoria: form.categoria || null,
-                    endereco: form.endereco || null,
-                    logo_url: uploadedLogoUrl,
-                }).eq('id', storeId);
-
-                if (error) throw error;
-            } else {
-                // Loja não existe: criar via RPC (SECURITY DEFINER)
-                const { error: rpcError } = await supabase.rpc('upsert_own_store', {
+            // Garante que a loja existe — cria via RPC SECURITY DEFINER se necessário.
+            let effectiveStoreId = storeId;
+            if (!effectiveStoreId) {
+                const { data: newStoreId, error: rpcError } = await supabase.rpc('upsert_own_store', {
                     p_nome: form.nome,
                     p_categoria: form.categoria || null,
                     p_endereco: form.endereco || null,
                     p_cnpj: cleanCnpj || null,
                 });
-
-                if (rpcError) {
-                    // Fallback: insert direto
-                    const { error: insertError } = await supabase.from('stores').upsert({
-                        id_lojista: user.id,
-                        nome: form.nome,
-                        cnpj: cleanCnpj || null,
-                        categoria: form.categoria || null,
-                        endereco: form.endereco || null,
-                        logo_url: uploadedLogoUrl,
-                        status_verificacao: 'pendente',
-                    }, { onConflict: 'id_lojista' });
-
-                    if (insertError) throw insertError;
-                } else if (uploadedLogoUrl) {
-                    // Se o logo foi alterado, atualiza após criar
-                    const { data: newStore } = await supabase
-                        .from('stores')
-                        .select('id')
-                        .eq('id_lojista', user.id)
-                        .maybeSingle();
-                    if (newStore) {
-                        await supabase.from('stores').update({ logo_url: uploadedLogoUrl }).eq('id', newStore.id);
-                    }
-                }
+                if (rpcError) throw rpcError;
+                effectiveStoreId = newStoreId as string;
+                setStoreId(effectiveStoreId);
             }
+
+            let uploadedLogoUrl = existingLogoUrl;
+            let uploadedBannerUrl = existingBannerUrl;
+
+            if (logoUri) {
+                uploadedLogoUrl = await uploadImage({
+                    uri: logoUri,
+                    bucket: 'store-logos',
+                    path: `logos/${effectiveStoreId}_${Date.now()}`,
+                });
+            }
+
+            if (bannerUri) {
+                uploadedBannerUrl = await uploadImage({
+                    uri: bannerUri,
+                    bucket: 'store-banners',
+                    path: `banners/${effectiveStoreId}_${Date.now()}`,
+                });
+            }
+
+            const { error } = await supabase.from('stores').update({
+                nome: form.nome,
+                cnpj: cleanCnpj || null,
+                categoria: form.categoria || null,
+                endereco: form.endereco || null,
+                logo_url: uploadedLogoUrl,
+                banner_url: uploadedBannerUrl,
+            }).eq('id', effectiveStoreId);
+
+            if (error) throw error;
 
             Alert.alert('Sucesso', 'Configurações da loja salvas com sucesso!', [
                 { text: 'OK', onPress: () => router.back() }
@@ -197,21 +199,48 @@ export default function ConfigurarLojaScreen() {
     return (
         <AnimatedHeaderLayout
             title="Dados da Loja"
-            rightComponent={
-                <TouchableOpacity onPress={() => router.back()}>
-                    <FontAwesome name="times" size={24} color="#ffffff" />
+            showHeader
+            footer={
+                <TouchableOpacity
+                    style={[s.saveBtn, saving && { opacity: 0.7 }]}
+                    onPress={handleSave}
+                    disabled={saving}
+                >
+                    <LinearGradient colors={['#0d9488', '#0f766e'] as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.saveGradient}>
+                        {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Salvar Alterações</Text>}
+                    </LinearGradient>
                 </TouchableOpacity>
             }
         >
-            <ScrollView style={{ paddingHorizontal: 20, paddingTop: 16 }}>
+            <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
                 <View style={s.card}>
+                    {/* Banner Picker */}
+                    <TouchableOpacity style={s.bannerContainer} onPress={pickBannerImage} activeOpacity={0.85}>
+                        {bannerUri || existingBannerUrl ? (
+                            <>
+                                <Image
+                                    source={{ uri: bannerUri || resolveStorageUrl(existingBannerUrl)! }}
+                                    style={s.bannerImage}
+                                />
+                                <View style={s.bannerEditBtn}>
+                                    <FontAwesome name="pencil" size={14} color="#fff" />
+                                </View>
+                            </>
+                        ) : (
+                            <View style={s.bannerPlaceholder}>
+                                <FontAwesome name="image" size={26} color="#0d9488" />
+                                <Text style={s.bannerHint}>Adicionar banner (16:9)</Text>
+                            </View>
+                        )}
+                    </TouchableOpacity>
+
                     {/* Logo Picker */}
                     <View style={s.logoContainer}>
                         {logoUri || existingLogoUrl ? (
                             <View style={s.logoPreviewWrap}>
-                                <Image 
-                                    source={{ uri: logoUri || existingLogoUrl! }} 
-                                    style={s.logoImage} 
+                                <Image
+                                    source={{ uri: logoUri || resolveStorageUrl(existingLogoUrl)! }}
+                                    style={s.logoImage}
                                 />
                                 <TouchableOpacity style={s.logoEditBtn} onPress={pickLogoImage} activeOpacity={0.8}>
                                     <FontAwesome name="pencil" size={14} color="#fff" />
@@ -242,7 +271,7 @@ export default function ConfigurarLojaScreen() {
                         keyboardType="numeric"
                         maxLength={18}
                         value={form.cnpj}
-                        onChangeText={t => setForm({ ...form, cnpj: formatarCNPJ(t) })}
+                        onChangeText={t => setForm({ ...form, cnpj: formatCNPJ(t) })}
                     />
 
                     <View style={{ marginBottom: 16 }}>
@@ -258,7 +287,7 @@ export default function ConfigurarLojaScreen() {
                                         paddingVertical: 10,
                                         borderRadius: 20,
                                         borderWidth: 1,
-                                        backgroundColor: form.categoria === cat ? '#f59e0b' : '#f8fafc',
+                                        backgroundColor: form.categoria === cat ? '#f59e0b' : '#ffffff',
                                         borderColor: form.categoria === cat ? '#d97706' : '#e2e8f0'
                                     }}
                                 >
@@ -283,29 +312,40 @@ export default function ConfigurarLojaScreen() {
                         onChangeText={t => setForm({ ...form, endereco: t })}
                     />
 
-                    <TouchableOpacity 
-                        style={[s.saveBtn, saving && { opacity: 0.7 }]} 
-                        onPress={handleSave} 
-                        disabled={saving}
-                    >
-                        <LinearGradient colors={['#0d9488', '#0f766e'] as any} start={{x: 0, y: 0}} end={{x: 1, y: 0}} style={s.saveGradient}>
-                            {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Salvar Alterações</Text>}
-                        </LinearGradient>
-                    </TouchableOpacity>
                 </View>
-            </ScrollView>
+            </View>
         </AnimatedHeaderLayout>
     );
 }
 
 const s = StyleSheet.create({
     card: {
-        backgroundColor: '#fff',
-        borderRadius: 20,
-        padding: 24,
-        elevation: 4,
-        shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 10,
+        backgroundColor: 'transparent',
         marginBottom: 30,
+    },
+    bannerContainer: {
+        height: 140,
+        borderRadius: 16,
+        overflow: 'hidden',
+        backgroundColor: '#f0fdfa',
+        marginBottom: -40,
+        borderWidth: 2, borderColor: '#ccfbf1', borderStyle: 'dashed',
+    },
+    bannerImage: {
+        width: '100%', height: '100%',
+    },
+    bannerPlaceholder: {
+        flex: 1, justifyContent: 'center', alignItems: 'center',
+    },
+    bannerHint: {
+        marginTop: 6, fontSize: 12, color: '#0d9488', fontWeight: '700',
+    },
+    bannerEditBtn: {
+        position: 'absolute', bottom: 10, right: 10,
+        width: 32, height: 32, borderRadius: 16,
+        backgroundColor: '#0d9488',
+        justifyContent: 'center', alignItems: 'center',
+        borderWidth: 2, borderColor: '#fff',
     },
     logoContainer: {
         alignItems: 'center',
@@ -340,7 +380,7 @@ const s = StyleSheet.create({
         fontSize: 14, fontWeight: '700', color: '#374151', marginBottom: 8,
     },
     input: {
-        backgroundColor: '#f8fafc',
+        backgroundColor: '#ffffff',
         borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 14,
         paddingHorizontal: 16, paddingVertical: 14,
         fontSize: 15, color: '#1f2937', fontWeight: '500',
