@@ -1,69 +1,39 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert } from 'react-native';
+import React from 'react';
+import {
+    View, Text, Pressable, ActivityIndicator, ScrollView, Alert,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { supabase } from '@/lib/supabase';
-import { useRouter, useFocusEffect } from 'expo-router';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
-import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
-import ProfileHero from '../../components/ProfileHero';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfile } from '@/hooks/use-profile';
 import { useSubscription } from '@/hooks/use-subscription';
+import { useUserStats } from '@/hooks/use-user-stats';
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Card, Ic, Chevron } from '@/components/design';
+import { LinearGradient } from 'expo-linear-gradient';
+
+function initialsOf(name: string | null | undefined): string {
+    if (!name) return 'JC';
+    const w = name.trim().split(/\s+/);
+    return (w.length >= 2 ? w[0][0] + w[1][0] : w[0].slice(0, 2)).toUpperCase();
+}
 
 export default function ProfileScreen() {
     const { session, profile, loading, errorMsg, reload } = useProfile();
     const { isActive: hasActiveSubscription } = useSubscription();
     const router = useRouter();
-    const [totalSaved, setTotalSaved] = useState(0);
-
-    const fetchSavings = useCallback(async (userId: string) => {
-        const { data: redeemed } = await supabase
-            .from('user_coupons')
-            .select('coupons (valor_original, desconto_percentual)')
-            .eq('id_usuario', userId)
-            .eq('status', 'resgatado');
-
-        const total = (redeemed ?? []).reduce((acc: number, r: any) => {
-            const c = r.coupons;
-            if (!c?.valor_original || !c?.desconto_percentual) return acc;
-            return acc + (Number(c.valor_original) * Number(c.desconto_percentual)) / 100;
-        }, 0);
-        setTotalSaved(total);
-    }, []);
-
-    useEffect(() => {
-        const userId = session?.user?.id;
-        if (!userId) {
-            setTotalSaved(0);
-            return;
-        }
-        fetchSavings(userId);
-        const channel = supabase.channel(`profile-savings-${userId}`)
-            .on(
-                'postgres_changes',
-                { event: '*', schema: 'public', table: 'user_coupons', filter: `id_usuario=eq.${userId}` },
-                () => fetchSavings(userId)
-            )
-            .subscribe();
-        return () => { supabase.removeChannel(channel); };
-    }, [session?.user?.id, fetchSavings]);
-
-    useFocusEffect(
-        useCallback(() => {
-            const userId = session?.user?.id;
-            if (userId) fetchSavings(userId);
-        }, [session?.user?.id, fetchSavings])
-    );
+    const insets = useSafeAreaInsets();
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const { totalSaved, redeemedCount, favoritesCount, tier } = useUserStats(session?.user?.id);
 
     const handleEditProfile = () => {
-        if (!session) {
-            router.push('/login' as any);
-            return;
-        }
-        router.push('/editar-perfil' as any);
+        if (!session) router.push('/login' as any);
+        else router.push('/editar-perfil' as any);
     };
 
     const handleLogout = () => {
-        Alert.alert('Sair da Conta', 'Tem certeza que deseja sair?', [
+        Alert.alert('Sair da conta', 'Tem certeza que deseja sair?', [
             { text: 'Cancelar', style: 'cancel' },
             { text: 'Sair', style: 'destructive', onPress: () => supabase.auth.signOut() },
         ]);
@@ -71,198 +41,263 @@ export default function ProfileScreen() {
 
     if (loading) {
         return (
-            <View style={{ flex: 1, justifyContent: 'center', backgroundColor: '#fff' }}>
-                <ActivityIndicator size="large" color="#14b8a6" />
+            <View style={{ flex: 1, justifyContent: 'center', backgroundColor: palette.bg }}>
+                <ActivityIndicator size="large" color={accent} />
             </View>
         );
     }
 
-    const userName = profile?.nome || session?.user?.email?.split('@')[0] || 'Usuário';
-    const displayName = session ? userName : 'Visitante';
-    const subtitle = session ? session.user?.email : 'Entre para acessar todos os recursos';
-
-    const pointsBadge = session && profile ? (
-        <View style={s.pointsBadge}>
-            <FontAwesome name="star" size={11} color="#92400e" />
-            <Text style={s.pointsText}>{profile.pontos_masters} Jua Points</Text>
-        </View>
-    ) : null;
+    const userName = profile?.nome || session?.user?.email?.split('@')[0] || 'Visitante';
+    const userInitials = initialsOf(userName);
 
     return (
-        <AnimatedHeaderLayout noTopInset>
-            <StatusBar style="light" />
-            <ProfileHero
-                flat
-                name={displayName}
-                subtitle={subtitle}
-                badge={pointsBadge}
-                avatarIcon="user"
-                primaryActionLabel={session ? 'Ver meu perfil' : 'Entrar ou criar conta'}
-                onPrimaryAction={() => !session ? router.push('/login' as any) : handleEditProfile()}
-                errorMsg={errorMsg}
-                onRetry={reload}
-            />
+        <View style={{ flex: 1, backgroundColor: palette.bg }}>
+            <StatusBar style={dark ? 'light' : 'dark'} />
 
-            <View style={s.content}>
-                {session && (
-                    <TouchableOpacity
-                        activeOpacity={0.85}
-                        onPress={() => router.push({ pathname: '/(tabs)/wallet', params: { tab: 'resgatado' } } as any)}
-                        style={s.savingsCard}
+            {/* Sticky header */}
+            <View style={{
+                paddingTop: insets.top, backgroundColor: palette.bg,
+                borderBottomWidth: 1, borderBottomColor: palette.line + '33',
+            }}>
+                <View style={{
+                    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+                    paddingHorizontal: 20, paddingTop: 20,
+                }}>
+                    <Text style={{ fontFamily: fonts.display, fontSize: 28, color: palette.ink, letterSpacing: -0.6 }}>Perfil</Text>
+                    <Pressable
+                        onPress={() => router.push('/tema' as any)}
+                        style={{
+                            width: 40, height: 40, borderRadius: 12,
+                            backgroundColor: palette.card,
+                            borderWidth: 1, borderColor: palette.line,
+                            alignItems: 'center', justifyContent: 'center',
+                        }}
                     >
-                        <View style={{ flex: 1 }}>
-                            <Text style={s.savingsLabel}>Economia total</Text>
-                            <Text style={s.savingsValue}>
-                                R$ {totalSaved.toFixed(2).replace('.', ',')}
-                            </Text>
+                        <Ic.Settings size={18} color={palette.ink} />
+                    </Pressable>
+                </View>
+
+                {/* Hero card */}
+                <View style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 20 }}>
+                    <Pressable
+                        onPress={session ? undefined : () => router.push('/login' as any)}
+                        style={{
+                            borderRadius: 24, padding: 20, position: 'relative', overflow: 'hidden',
+                            backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line,
+                        }}
+                    >
+                        <View style={{
+                            position: 'absolute', right: -60, top: -60,
+                            width: 200, height: 200, borderRadius: 100,
+                            backgroundColor: accent + '28',
+                        }} />
+                        <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', position: 'relative' }}>
+                            <LinearGradient
+                                colors={[accent, accent + 'cc']}
+                                start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+                                style={{
+                                    width: 70, height: 70, borderRadius: 22,
+                                    alignItems: 'center', justifyContent: 'center',
+                                    shadowColor: accent, shadowOpacity: 0.27, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 6,
+                                }}
+                            >
+                                <Text style={{ color: '#fff', fontFamily: fonts.displayBold, fontSize: 30, letterSpacing: -0.5 }}>
+                                    {userInitials}
+                                </Text>
+                            </LinearGradient>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={{
+                                    fontSize: 11, fontFamily: fonts.uiBold, color: palette.inkMuted,
+                                    letterSpacing: 0.6, textTransform: 'uppercase',
+                                }}>
+                                    {session ? `Romeiro ${tier.name}` : 'Visitante'}
+                                </Text>
+                                <Text style={{ fontFamily: fonts.display, fontSize: 24, color: palette.ink, letterSpacing: -0.5, lineHeight: 26, marginTop: 2 }} numberOfLines={1}>
+                                    {userName}
+                                </Text>
+                                <Text style={{ fontSize: 12, color: palette.inkMuted, marginTop: 2, fontFamily: fonts.ui }} numberOfLines={1}>
+                                    {session?.user?.email ?? 'Entre para acessar tudo'}
+                                </Text>
+                            </View>
                         </View>
-                        <FontAwesome name="angle-right" size={24} color="#94a3b8" />
-                    </TouchableOpacity>
-                )}
 
-                <View style={s.menuList}>
-                    {session && (
-                        <ListItem
-                            icon={hasActiveSubscription ? 'check-circle' : 'star'}
-                            title={hasActiveSubscription ? 'Minha Assinatura' : 'Assinar JuaCupons'}
-                            badge={hasActiveSubscription ? undefined : 'NOVO'}
-                            onPress={() => router.push('/assinatura' as any)}
-                        />
-                    )}
-                    <ListItem icon="bell-o" title="Notificações" onPress={() => router.push('/notificacoes' as any)} />
-                    <ListItem icon="user-o" title="Meus Dados" onPress={handleEditProfile} />
-                    <ListItem icon="ticket" title="Meus Cupons" onPress={() => router.push('/(tabs)/wallet' as any)} />
-                    <ListItem
-                        icon="heart-o"
-                        title="Lojas Favoritas"
-                        onPress={() => router.push({ pathname: '/(tabs)/lojas', params: { filter: 'Meus Favoritos' } } as any)}
-                    />
-                    <ListItem
-                        icon="question-circle-o"
-                        title="Ajuda e Suporte"
-                        onPress={() => Alert.alert('Ajuda & Suporte', 'Entre em contato:\n\n📧 suporte@juacupons.com\n📱 (88) 99999-0000\n\nAtendimento: Seg-Sex, 8h às 18h')}
-                    />
-                    <ListItem
-                        icon="cog"
-                        title="Configurações"
-                        onPress={() => Alert.alert('Configurações', 'Configurações avançadas serão disponibilizadas em breve.')}
-                    />
-                    <ListItem
-                        icon="shield"
-                        title="Privacidade e Segurança"
-                        onPress={() => Alert.alert('Privacidade', 'Seus dados são protegidos com criptografia de ponta a ponta. Consulte nossa Política de Privacidade em juacupons.com/privacidade')}
-                    />
-
-                    {session && (
-                        <ListItem icon="sign-out" title="Sair da Conta" isDanger isLast onPress={handleLogout} />
-                    )}
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+                            {[
+                                { v: `R$ ${totalSaved.toFixed(0)}`, l: 'Economizado' },
+                                { v: redeemedCount, l: 'Cupons usados' },
+                                { v: favoritesCount, l: 'Favoritas' },
+                            ].map((stat, i) => (
+                                <View key={i} style={{
+                                    flex: 1, padding: 10, borderRadius: 12,
+                                    backgroundColor: dark ? 'rgba(255,255,255,0.05)' : tokens.cream,
+                                    borderWidth: 1, borderColor: palette.line,
+                                }}>
+                                    <Text style={{
+                                        fontFamily: fonts.display, fontSize: 20, color: accent,
+                                        letterSpacing: -0.4, lineHeight: 22,
+                                    }}>{stat.v}</Text>
+                                    <Text style={{
+                                        fontSize: 10, fontFamily: fonts.uiMedium, color: palette.inkMuted, marginTop: 4,
+                                    }}>{stat.l}</Text>
+                                </View>
+                            ))}
+                        </View>
+                    </Pressable>
                 </View>
             </View>
-        </AnimatedHeaderLayout>
-    );
-}
 
-interface ListItemProps {
-    icon: any;
-    title: string;
-    badge?: string;
-    onPress?: () => void;
-    isDanger?: boolean;
-    isLast?: boolean;
-}
-
-function ListItem({ icon, title, badge, onPress, isDanger, isLast }: ListItemProps) {
-    return (
-        <TouchableOpacity
-            onPress={onPress}
-            style={[s.listItem, isLast && { borderBottomWidth: 0 }]}
-            activeOpacity={0.65}
-        >
-            <View style={[s.listIconWrap, isDanger && { backgroundColor: '#fef2f2' }]}>
-                <FontAwesome name={icon} size={18} color={isDanger ? '#ef4444' : '#0d9488'} />
-            </View>
-            <Text style={[s.listTitle, isDanger && { color: '#ef4444', fontWeight: '700' }]}>
-                {title}
-            </Text>
-            {badge && (
-                <View style={s.listBadge}>
-                    <Text style={s.listBadgeText}>{badge}</Text>
+            <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
+                {/* Conquistas */}
+                <View style={{ paddingTop: 4, paddingBottom: 4 }}>
+                    <View style={{
+                        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline',
+                        paddingHorizontal: 20, marginBottom: 12,
+                    }}>
+                        <Text style={{ fontFamily: fonts.display, fontSize: 20, color: palette.ink, letterSpacing: -0.4 }}>Conquistas</Text>
+                        <Pressable>
+                            <Text style={{ color: accent, fontSize: 12, fontFamily: fonts.uiSemiBold }}>Ver todas ›</Text>
+                        </Pressable>
+                    </View>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}>
+                        {[
+                            {
+                                Icon: Ic.Star, label: 'Primeiro', sub: 'Cupom usado',
+                                bg: tokens.amber, earned: redeemedCount >= 1, fill: true,
+                            },
+                            {
+                                Icon: Ic.Heart, label: 'Explorador', sub: '5 favoritas',
+                                bg: tokens.rose, earned: favoritesCount >= 5, fill: true,
+                            },
+                            {
+                                Icon: Ic.Tag, label: 'Caçador', sub: '10 cupons',
+                                bg: tokens.emerald, earned: redeemedCount >= 10, fill: true,
+                            },
+                            {
+                                Icon: Ic.Sparkle, label: 'Veterano', sub: '30 cupons',
+                                bg: tokens.purple, earned: redeemedCount >= 30,
+                            },
+                            {
+                                Icon: Ic.Gift, label: 'Lenda', sub: '100 cupons',
+                                bg: tokens.blue, earned: redeemedCount >= 100, fill: true,
+                            },
+                        ].map((a, i) => (
+                            <View key={i} style={{ width: 92, alignItems: 'center' }}>
+                                <View style={{
+                                    width: 68, height: 68, borderRadius: 20,
+                                    backgroundColor: a.earned ? a.bg : palette.card,
+                                    borderWidth: a.earned ? 0 : 1.5,
+                                    borderColor: palette.line,
+                                    borderStyle: a.earned ? 'solid' : 'dashed',
+                                    alignItems: 'center', justifyContent: 'center',
+                                    ...(a.earned ? { shadowColor: a.bg, shadowOpacity: 0.27, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4 } : {}),
+                                }}>
+                                    <a.Icon size={22} color={a.earned ? '#fff' : palette.inkMuted} filled={!!a.fill} />
+                                </View>
+                                <Text style={{
+                                    fontSize: 12, fontFamily: fonts.uiSemiBold, marginTop: 8,
+                                    color: a.earned ? palette.ink : palette.inkMuted,
+                                }}>{a.label}</Text>
+                                <Text style={{ fontSize: 10, color: palette.inkMuted }}>{a.sub}</Text>
+                            </View>
+                        ))}
+                    </ScrollView>
                 </View>
-            )}
-            <FontAwesome name="angle-right" size={18} color={isDanger ? '#fca5a5' : '#d1d5db'} />
-        </TouchableOpacity>
+
+                {/* Menu */}
+                <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
+                    <Card pad={0}>
+                        {([
+                            !session && {
+                                Icon: Ic.User, label: 'Entrar ou criar conta', sub: 'Acesse cupons, favoritos e mais',
+                                badge: 'GRÁTIS',
+                                onPress: () => router.push('/login' as any),
+                            },
+                            session && {
+                                Icon: hasActiveSubscription ? Ic.Check : Ic.Sparkle,
+                                label: hasActiveSubscription ? 'Minha assinatura' : 'Assinar JuaCupons',
+                                sub: hasActiveSubscription ? 'Premium ativo' : 'Acesse cupons exclusivos',
+                                badge: hasActiveSubscription ? null : 'NOVO',
+                                onPress: () => router.push('/assinatura' as any),
+                            },
+                            session && {
+                                Icon: Ic.User, label: 'Meus dados', sub: 'Nome, telefone, endereço',
+                                onPress: handleEditProfile,
+                            },
+                            {
+                                Icon: Ic.Bell, label: 'Notificações', sub: 'Cupons expirando, novidades',
+                                onPress: () => router.push('/notificacoes' as any),
+                            },
+                            {
+                                Icon: Ic.Ticket, label: 'Meus cupons', sub: 'Disponíveis e usados',
+                                onPress: () => router.push('/(tabs)/wallet' as any),
+                            },
+                            {
+                                Icon: Ic.Heart, label: 'Lojas favoritas', sub: 'Suas preferidas',
+                                onPress: () => router.push({ pathname: '/(tabs)/lojas', params: { filter: 'Favoritas' } } as any),
+                            },
+                            {
+                                Icon: Ic.Help, label: 'Ajuda e suporte', sub: 'Central, FAQ, contato',
+                                onPress: () => Alert.alert('Ajuda & Suporte', '📧 suporte@juacupons.com\n📱 (88) 99999-0000\n\nSeg-Sex, 8h-18h'),
+                            },
+                            {
+                                Icon: Ic.Settings, label: 'Tema e aparência', sub: 'Cores e modo claro/escuro',
+                                onPress: () => router.push('/tema' as any),
+                            },
+                            session && {
+                                Icon: Ic.Logout, label: 'Sair', sub: '', danger: true,
+                                onPress: handleLogout,
+                            },
+                        ].filter(Boolean) as Array<{ Icon: any; label: string; sub: string; badge?: string | null; onPress?: () => void; danger?: boolean }>).map((row, i, arr) => (
+                            <Pressable
+                                key={i} onPress={row.onPress}
+                                style={({ pressed }) => ({
+                                    width: '100%',
+                                    flexDirection: 'row', alignItems: 'center',
+                                    paddingHorizontal: 16, paddingVertical: 14,
+                                    borderBottomWidth: i < arr.length - 1 ? 1 : 0,
+                                    borderBottomColor: palette.line,
+                                    opacity: pressed ? 0.7 : 1,
+                                })}
+                            >
+                                <View style={{
+                                    width: 36, height: 36, borderRadius: 10, marginRight: 14,
+                                    backgroundColor: row.danger
+                                        ? tokens.rose + '15'
+                                        : (dark ? 'rgba(255,255,255,0.06)' : accent + '15'),
+                                    alignItems: 'center', justifyContent: 'center',
+                                }}>
+                                    <row.Icon size={18} color={row.danger ? tokens.rose : accent} />
+                                </View>
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                    <Text style={{
+                                        fontSize: 14, fontFamily: fonts.uiSemiBold,
+                                        color: row.danger ? tokens.rose : palette.ink,
+                                    }}>{row.label}</Text>
+                                    {row.sub ? (
+                                        <Text style={{ fontSize: 11, color: palette.inkMuted, marginTop: 1, fontFamily: fonts.ui }} numberOfLines={1}>{row.sub}</Text>
+                                    ) : null}
+                                </View>
+                                {row.badge ? (
+                                    <View style={{
+                                        paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999,
+                                        backgroundColor: tokens.rose, marginLeft: 8,
+                                    }}>
+                                        <Text style={{ color: '#fff', fontSize: 10, fontFamily: fonts.uiBold }}>{row.badge}</Text>
+                                    </View>
+                                ) : null}
+                                {!row.danger ? <Chevron size={14} color={palette.inkMuted} /> : null}
+                            </Pressable>
+                        ))}
+                    </Card>
+
+                    <Text style={{
+                        textAlign: 'center', fontSize: 11, color: palette.inkMuted,
+                        marginTop: 20, fontFamily: fonts.ui,
+                    }}>
+                        JuaCupons · v2.0 · Feito com ♥ no Cariri
+                    </Text>
+                </View>
+            </ScrollView>
+        </View>
     );
 }
-
-const s = StyleSheet.create({
-    content: { paddingHorizontal: 20, marginTop: 16 },
-    pointsBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        backgroundColor: '#fef3c7',
-        borderRadius: 12,
-        paddingHorizontal: 12,
-        paddingVertical: 5,
-    },
-    pointsText: { color: '#92400e', fontWeight: '800', fontSize: 12 },
-    savingsCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#ffffff',
-        borderRadius: 20,
-        paddingVertical: 18,
-        paddingHorizontal: 20,
-        borderWidth: 1,
-        borderColor: '#e2e8f0',
-        marginBottom: 16,
-        shadowColor: '#0f172a',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.05,
-        shadowRadius: 10,
-        elevation: 3,
-    },
-    savingsLabel: {
-        color: '#64748b',
-        fontSize: 13,
-        fontWeight: '700',
-        letterSpacing: 0.2,
-    },
-    savingsValue: {
-        color: '#0f172a',
-        fontSize: 28,
-        fontWeight: '900',
-        letterSpacing: -0.8,
-        marginTop: 4,
-    },
-    menuList: {
-        paddingHorizontal: 4,
-    },
-    listItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: 16,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#e2e8f0',
-    },
-    listIconWrap: {
-        width: 36,
-        height: 36,
-        borderRadius: 12,
-        backgroundColor: '#f0fdfa',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: 14,
-    },
-    listTitle: { flex: 1, fontSize: 15, color: '#374151', fontWeight: '600' },
-    listBadge: {
-        backgroundColor: '#ef4444',
-        borderRadius: 10,
-        width: 22,
-        height: 22,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: 10,
-    },
-    listBadgeText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
-});

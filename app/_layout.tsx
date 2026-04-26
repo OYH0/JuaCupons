@@ -1,10 +1,14 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from '@react-navigation/native';
 import { Stack, useRouter, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { LogBox } from 'react-native';
 import 'react-native-reanimated';
 import '../global.css';
+import { ThemeProvider as DesignThemeProvider } from '@/contexts/ThemeContext';
+import { useFonts as useBricolage, BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque';
+import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold } from '@expo-google-fonts/inter';
+import { JetBrainsMono_500Medium, JetBrainsMono_600SemiBold } from '@expo-google-fonts/jetbrains-mono';
 
 LogBox.ignoreLogs(['AuthApiError: Invalid Refresh Token: Refresh Token Not Found', 'AuthApiError: Invalid Refresh Token']);
 
@@ -26,6 +30,17 @@ export default function RootLayout() {
   const pathname = usePathname();
   const rootNavigationState = useRootNavigationState();
   const isNavigationReady = rootNavigationState?.key != null;
+
+  const [fontsLoaded] = useBricolage({
+    BricolageGrotesque_700Bold,
+    BricolageGrotesque_800ExtraBold,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    JetBrainsMono_500Medium,
+    JetBrainsMono_600SemiBold,
+  });
 
   useEffect(() => {
     // Failsafe: esconde a splash caso o checkUser trave.
@@ -107,17 +122,24 @@ export default function RootLayout() {
     }
   }, [isNavigationReady]);
 
+  if (!fontsLoaded) return null;
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack screenOptions={{ headerShown: false }} initialRouteName="(tabs)">
-        <Stack.Screen name="index" />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="(lojista)" />
-        <Stack.Screen name="loja/[id]" options={{ animation: 'fade_from_bottom' }} />
-        <Stack.Screen name="login" />
-        <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
-      </Stack>
-      <StatusBar style="light" translucent backgroundColor="transparent" />
-    </ThemeProvider>
+    <DesignThemeProvider>
+      <NavigationThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <Stack screenOptions={{ headerShown: false }} initialRouteName="(tabs)">
+          <Stack.Screen name="index" />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="(lojista)" />
+          <Stack.Screen name="loja/[id]" options={{ animation: 'fade_from_bottom' }} />
+          <Stack.Screen name="resgate/[id]" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="onboarding" />
+          <Stack.Screen name="tema" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="login" />
+          <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
+        </Stack>
+        <StatusBar style="light" translucent backgroundColor="transparent" />
+      </NavigationThemeProvider>
+    </DesignThemeProvider>
   );
 }

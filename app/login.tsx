@@ -1,38 +1,29 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import {
-    View,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Platform,
-    Image,
-    Dimensions,
-    Animated,
-    ScrollView,
+    View, Text, TextInput, Pressable, ActivityIndicator, Alert,
+    KeyboardAvoidingView, Platform, ScrollView, Image, Dimensions,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Ic, Chevron } from '@/components/design';
+import { LinearGradient } from 'expo-linear-gradient';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 type Step = 'landing' | 'email' | 'password';
 
 export default function LoginScreen() {
+    const router = useRouter();
+    const insets = useSafeAreaInsets();
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+
     const [step, setStep] = useState<Step>('landing');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
-
-    const router = useRouter();
-    const insets = useSafeAreaInsets();
-
-    // ── Handlers ─────────────────────────────────────────────────────────────
 
     const handleContinueEmail = () => {
         if (!email.trim() || !email.includes('@')) {
@@ -53,7 +44,6 @@ export default function LoginScreen() {
                 email: email.trim(),
                 password,
             });
-
             if (authError) throw authError;
 
             if (authData.session) {
@@ -63,23 +53,17 @@ export default function LoginScreen() {
                     .eq('id', authData.session.user.id)
                     .maybeSingle();
 
-                if (profile?.tipo_usuario === 'lojista') {
-                    router.replace('/(lojista)');
-                } else {
-                    router.replace('/(tabs)');
-                }
+                if (profile?.tipo_usuario === 'lojista') router.replace('/(lojista)');
+                else router.replace('/(tabs)');
             }
         } catch (err: any) {
-            console.error('Login Error:', err);
-            
-            let errorMsg = err?.message || 'Não foi possível entrar. Tente novamente.';
-            if (errorMsg.includes('Email not confirmed')) {
-                errorMsg = 'Preciamos que você verifique seu e-mail primeiro! Dá uma olhada na sua caixa de entrada e clique no link de confirmação para liberar o acesso.';
-            } else if (errorMsg.includes('Invalid login credentials')) {
-                errorMsg = 'E-mail ou senha incorretos.';
+            let msg = err?.message || 'Não foi possível entrar. Tente novamente.';
+            if (msg.includes('Email not confirmed')) {
+                msg = 'Verifique seu e-mail antes de entrar — enviamos um link de confirmação na sua caixa de entrada.';
+            } else if (msg.includes('Invalid login credentials')) {
+                msg = 'E-mail ou senha incorretos.';
             }
-            
-            Alert.alert('Ops!', errorMsg);
+            Alert.alert('Ops!', msg);
         } finally {
             setLoading(false);
         }
@@ -91,86 +75,144 @@ export default function LoginScreen() {
         else router.back();
     };
 
-    // ── Render: Landing ───────────────────────────────────────────────────────
-
+    // ── Landing ───────────────────────────────────────────────────────────────
     if (step === 'landing') {
         return (
-            <View className="flex-1 bg-teal-600">
-                {/* Hero */}
-                <Image
-                    source={require('../assets/images/login_hero.png')}
-                    className="w-full"
-                    style={{ height: SCREEN_HEIGHT * 0.58 }}
-                    resizeMode="cover"
-                />
+            <View style={{ flex: 1, backgroundColor: palette.bg }}>
+                <View style={{ height: SCREEN_HEIGHT * 0.5, position: 'relative', overflow: 'hidden' }}>
+                    <LinearGradient
+                        colors={[accent, accent + 'cc', accent + '88']}
+                        start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+                        style={{ ...StyleSheetAbs, flex: 1 }}
+                    >
+                        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+                            <View style={{
+                                width: 96, height: 96, borderRadius: 28,
+                                backgroundColor: 'rgba(255,255,255,0.18)',
+                                alignItems: 'center', justifyContent: 'center', marginBottom: 24,
+                                borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)',
+                            }}>
+                                <Ic.Ticket size={48} color="#fff" filled />
+                            </View>
+                            <Text style={{
+                                fontFamily: fonts.displayBold, fontSize: 44, color: '#fff',
+                                letterSpacing: -1.2, lineHeight: 46, textAlign: 'center',
+                            }}>JuaCupons</Text>
+                            <Text style={{
+                                fontFamily: fonts.uiMedium, fontSize: 15, color: 'rgba(255,255,255,0.88)',
+                                marginTop: 12, textAlign: 'center', maxWidth: 280,
+                            }}>
+                                Os melhores descontos da sua cidade, no seu bolso.
+                            </Text>
+                        </View>
+                    </LinearGradient>
+                </View>
 
-                {/* Bottom sheet */}
-                <View
-                    className="flex-1 bg-white rounded-t-3xl px-6 pt-8"
-                    style={{ marginTop: -28 }}
-                >
-                    <Text className="text-gray-800 text-3xl font-black text-center mb-1">
-                        JuaCupons
-                    </Text>
-                    <Text className="text-gray-500 text-base text-center mb-8">
-                        Os melhores descontos da sua cidade 🎉
+                <View style={{
+                    flex: 1, backgroundColor: palette.bg,
+                    borderTopLeftRadius: 28, borderTopRightRadius: 28,
+                    marginTop: -28, paddingHorizontal: 24, paddingTop: 32,
+                    paddingBottom: insets.bottom + 24,
+                }}>
+                    <Text style={{
+                        fontFamily: fonts.display, fontSize: 24, color: palette.ink,
+                        letterSpacing: -0.5, marginBottom: 8,
+                    }}>Entre ou crie sua conta</Text>
+                    <Text style={{
+                        fontFamily: fonts.ui, fontSize: 14, color: palette.inkMuted,
+                        marginBottom: 28,
+                    }}>
+                        Acesse cupons exclusivos, salve favoritas e acompanhe seu nível.
                     </Text>
 
-                    <TouchableOpacity
-                        className="bg-teal-600 py-4 rounded-2xl items-center mb-3"
+                    <Pressable
                         onPress={() => setStep('email')}
+                        style={({ pressed }) => ({
+                            backgroundColor: accent, borderRadius: 16,
+                            paddingVertical: 16, alignItems: 'center', marginBottom: 12,
+                            opacity: pressed ? 0.85 : 1,
+                            shadowColor: accent, shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 6,
+                        })}
                     >
-                        <Text className="text-white font-bold text-lg">Já tenho uma conta</Text>
-                    </TouchableOpacity>
+                        <Text style={{ color: '#fff', fontFamily: fonts.uiBold, fontSize: 15 }}>
+                            Já tenho uma conta
+                        </Text>
+                    </Pressable>
 
-                    <TouchableOpacity
-                        className="border-2 border-teal-600 py-4 rounded-2xl items-center mb-6"
+                    <Pressable
                         onPress={() => router.push('/cadastro' as any)}
+                        style={({ pressed }) => ({
+                            backgroundColor: palette.card, borderRadius: 16,
+                            paddingVertical: 16, alignItems: 'center',
+                            borderWidth: 1.5, borderColor: accent,
+                            opacity: pressed ? 0.85 : 1,
+                        })}
                     >
-                        <Text className="text-teal-700 font-bold text-lg">Criar conta</Text>
-                    </TouchableOpacity>
+                        <Text style={{ color: accent, fontFamily: fonts.uiBold, fontSize: 15 }}>
+                            Criar conta
+                        </Text>
+                    </Pressable>
+
+                    <Pressable
+                        onPress={() => router.replace('/(tabs)' as any)}
+                        style={{ alignItems: 'center', marginTop: 20, paddingVertical: 8 }}
+                    >
+                        <Text style={{ color: palette.inkMuted, fontFamily: fonts.uiMedium, fontSize: 13 }}>
+                            Continuar sem entrar
+                        </Text>
+                    </Pressable>
                 </View>
             </View>
         );
     }
 
-    // ── Render: Email / Password steps ────────────────────────────────────────
-
+    // ── Email / Password ──────────────────────────────────────────────────────
     return (
-        <SafeAreaView className="flex-1 bg-white">
+        <View style={{ flex: 1, backgroundColor: palette.bg }}>
             <KeyboardAvoidingView
-                className="flex-1"
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={{ flex: 1 }}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             >
                 <ScrollView
                     contentContainerStyle={{ flexGrow: 1 }}
                     keyboardShouldPersistTaps="handled"
                 >
-                    {/* Header */}
-                    <View className="flex-row items-center px-5 pt-2 pb-4">
-                        <TouchableOpacity
+                    <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 20, paddingBottom: 8 }}>
+                        <Pressable
                             onPress={goBack}
-                            className="w-10 h-10 rounded-full items-center justify-center"
+                            style={({ pressed }) => ({
+                                width: 40, height: 40, borderRadius: 12,
+                                backgroundColor: palette.card,
+                                borderWidth: 1, borderColor: palette.line,
+                                alignItems: 'center', justifyContent: 'center',
+                                opacity: pressed ? 0.7 : 1,
+                            })}
                         >
-                            <Ionicons name="chevron-back" size={26} color="#0d9488" />
-                        </TouchableOpacity>
+                            <Chevron size={18} color={palette.ink} dir="left" />
+                        </Pressable>
                     </View>
 
-                    {/* Content */}
-                    <View className="px-6 flex-1">
+                    <View style={{ paddingHorizontal: 24, paddingTop: 8, flex: 1 }}>
                         {step === 'email' ? (
                             <>
-                                <Text className="text-gray-900 text-3xl font-black mb-8">
+                                <Text style={{
+                                    fontFamily: fonts.display, fontSize: 32, color: palette.ink,
+                                    letterSpacing: -0.8, lineHeight: 36, marginBottom: 28,
+                                }}>
                                     Qual o seu{'\n'}e-mail?
                                 </Text>
 
-                                {/* Floating label input */}
-                                <View className="border border-gray-300 rounded-xl px-4 pt-3 pb-3 mb-3">
-                                    <Text className="text-xs text-teal-600 font-semibold mb-1">E-mail</Text>
+                                <View style={{
+                                    borderRadius: 16, borderWidth: 1.5, borderColor: palette.line,
+                                    backgroundColor: palette.card, paddingHorizontal: 16, paddingVertical: 12,
+                                }}>
+                                    <Text style={{ color: accent, fontSize: 11, fontFamily: fonts.uiBold, letterSpacing: 0.4, marginBottom: 4, textTransform: 'uppercase' }}>
+                                        E-mail
+                                    </Text>
                                     <TextInput
-                                        className="text-gray-800 text-base"
+                                        style={{ color: palette.ink, fontFamily: fonts.ui, fontSize: 16, padding: 0 }}
                                         placeholder="seu@email.com"
-                                        placeholderTextColor="#9ca3af"
+                                        placeholderTextColor={palette.inkMuted}
                                         autoCapitalize="none"
                                         keyboardType="email-address"
                                         autoFocus
@@ -181,26 +223,39 @@ export default function LoginScreen() {
                                     />
                                 </View>
 
-                                <Text className="text-gray-400 text-xs mt-2 leading-5">
-                                    O JuaCupons poderá enviar comunicações neste e-mail.{' '}
-                                    Para cancelar, acesse "Configurações".
+                                <Text style={{
+                                    color: palette.inkMuted, fontFamily: fonts.ui, fontSize: 12,
+                                    marginTop: 16, lineHeight: 18,
+                                }}>
+                                    Vamos enviar avisos de cupons expirando e novidades neste e-mail.
                                 </Text>
                             </>
                         ) : (
                             <>
-                                <Text className="text-gray-900 text-3xl font-black mb-2">
+                                <Text style={{
+                                    fontFamily: fonts.display, fontSize: 32, color: palette.ink,
+                                    letterSpacing: -0.8, lineHeight: 36, marginBottom: 8,
+                                }}>
                                     Qual é sua senha?
                                 </Text>
-                                <Text className="text-gray-500 text-sm mb-8">{email}</Text>
+                                <Text style={{
+                                    fontFamily: fonts.uiMedium, fontSize: 14,
+                                    color: palette.inkMuted, marginBottom: 28,
+                                }}>{email}</Text>
 
-                                {/* Floating label input */}
-                                <View className="border border-gray-300 rounded-xl px-4 pt-3 pb-3 mb-3 flex-row items-center">
-                                    <View className="flex-1">
-                                        <Text className="text-xs text-teal-600 font-semibold mb-1">Senha</Text>
+                                <View style={{
+                                    borderRadius: 16, borderWidth: 1.5, borderColor: palette.line,
+                                    backgroundColor: palette.card, paddingHorizontal: 16, paddingVertical: 12,
+                                    flexDirection: 'row', alignItems: 'center',
+                                }}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={{ color: accent, fontSize: 11, fontFamily: fonts.uiBold, letterSpacing: 0.4, marginBottom: 4, textTransform: 'uppercase' }}>
+                                            Senha
+                                        </Text>
                                         <TextInput
-                                            className="text-gray-800 text-base"
+                                            style={{ color: palette.ink, fontFamily: fonts.ui, fontSize: 16, padding: 0 }}
                                             placeholder="Digite sua senha"
-                                            placeholderTextColor="#9ca3af"
+                                            placeholderTextColor={palette.inkMuted}
                                             secureTextEntry={!showPassword}
                                             autoFocus
                                             value={password}
@@ -209,40 +264,51 @@ export default function LoginScreen() {
                                             returnKeyType="done"
                                         />
                                     </View>
-                                    <TouchableOpacity onPress={() => setShowPassword(p => !p)} className="pl-2">
-                                        <Ionicons
-                                            name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                                            size={22}
-                                            color="#9ca3af"
-                                        />
-                                    </TouchableOpacity>
+                                    <Pressable onPress={() => setShowPassword(p => !p)} style={{ paddingLeft: 8 }}>
+                                        <Ic.Eye size={20} color={palette.inkMuted} />
+                                    </Pressable>
                                 </View>
 
-                                <TouchableOpacity>
-                                    <Text className="text-teal-600 font-bold text-sm">Esqueci minha senha</Text>
-                                </TouchableOpacity>
+                                <Pressable style={{ marginTop: 12, alignSelf: 'flex-start' }}>
+                                    <Text style={{ color: accent, fontFamily: fonts.uiBold, fontSize: 13 }}>
+                                        Esqueci minha senha
+                                    </Text>
+                                </Pressable>
                             </>
                         )}
                     </View>
                 </ScrollView>
 
-                {/* Pinned bottom button */}
-                <View className="px-6 pb-6 pt-4 border-t border-gray-100">
-                    <TouchableOpacity
-                        className={`py-4 rounded-2xl items-center ${loading ? 'bg-teal-400' : 'bg-teal-600'}`}
+                <View style={{
+                    paddingHorizontal: 24, paddingTop: 16,
+                    paddingBottom: insets.bottom + 16,
+                    borderTopWidth: 1, borderTopColor: palette.line + '55',
+                }}>
+                    <Pressable
                         onPress={step === 'email' ? handleContinueEmail : handleLogin}
                         disabled={loading}
+                        style={({ pressed }) => ({
+                            backgroundColor: loading ? accent + '99' : accent,
+                            borderRadius: 16, paddingVertical: 16, alignItems: 'center',
+                            opacity: pressed ? 0.85 : 1,
+                            shadowColor: accent, shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 6,
+                        })}
                     >
                         {loading ? (
-                            <ActivityIndicator color="white" />
+                            <ActivityIndicator color="#fff" />
                         ) : (
-                            <Text className="text-white font-bold text-lg">
+                            <Text style={{ color: '#fff', fontFamily: fonts.uiBold, fontSize: 15 }}>
                                 {step === 'email' ? 'Continuar' : 'Entrar'}
                             </Text>
                         )}
-                    </TouchableOpacity>
+                    </Pressable>
                 </View>
             </KeyboardAvoidingView>
-        </SafeAreaView>
+        </View>
     );
 }
+
+const StyleSheetAbs = {
+    position: 'absolute' as const,
+    left: 0, right: 0, top: 0, bottom: 0,
+};

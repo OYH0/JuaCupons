@@ -1,21 +1,20 @@
-import { View, Text, FlatList, ActivityIndicator, Alert, TouchableOpacity, Image, Dimensions, StyleSheet, NativeSyntheticEvent, NativeScrollEvent, Animated, ScrollView } from 'react-native';
+import {
+  View, Text, ScrollView, ActivityIndicator, Pressable, Image,
+  StyleSheet, FlatList, NativeSyntheticEvent, NativeScrollEvent, Dimensions,
+} from 'react-native';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import { useRouter, useFocusEffect } from 'expo-router';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
+import Svg, { Defs, Pattern, Rect, Circle as SvgCircle } from 'react-native-svg';
 import { useCategories } from '@/hooks/use-categories';
-import StoreListCard from '@/components/StoreListCard';
+import { useProfile } from '@/hooks/use-profile';
+import { useUserStats } from '@/hooks/use-user-stats';
 import { fetchCouponCounts } from '@/lib/couponCounts';
-import { redeemCoupon } from '@/lib/redeemCoupon';
-
-const CARD_GRADIENTS = [
-  ['#064e3b', '#065f46', '#047857'] as const,
-  ['#1e1b4b', '#312e81', '#4338ca'] as const,
-  ['#4a0404', '#7f1d1d', '#b91c1c'] as const,
-];
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Card, StoreLogo, TopLocation, StoreRow, Ic, Chevron } from '@/components/design';
 
 const PAGE_SIZE = 15;
 const { width } = Dimensions.get('window');
@@ -36,7 +35,28 @@ interface CouponOffer {
   stores: { nome: string; logo_url: string | null } | null;
 }
 
+function initialsOf(name: string | null | undefined): string {
+  if (!name) return 'JC';
+  const words = name.trim().split(/\s+/);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return words[0].slice(0, 2).toUpperCase();
+}
+
+function colorForId(id: string): string {
+  const palette = ['#6B4C93', '#1F9D6B', '#F5B324', '#E85A7A', '#3B6DE0', '#4E3470'];
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return palette[h % palette.length];
+}
+
 export default function HomeScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+  const { categories } = useCategories();
+  const { profile, session } = useProfile();
+  const { totalSaved, redeemedCount, tier } = useUserStats(session?.user?.id);
+
   const [bannerOffers, setBannerOffers] = useState<CouponOffer[]>([]);
   const [nearbyStores, setNearbyStores] = useState<Store[]>([]);
   const [favoriteStores, setFavoriteStores] = useState<Store[]>([]);
@@ -46,82 +66,36 @@ export default function HomeScreen() {
   const [allStoresLoading, setAllStoresLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [locationName, setLocationName] = useState('Buscando localização...');
+  const [locationName, setLocationName] = useState('Juazeiro do Norte, CE');
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
 
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { categories } = useCategories();
   const isFetchingMore = useRef(false);
-  const scrollY = useRef(new Animated.Value(0)).current;
 
-  const topCategories = categories.slice(0, 4);
-  const TRANSFORM_START = 30;
-  const TRANSFORM_END = 110;
-
-  const bigGridOpacity = scrollY.interpolate({
-    inputRange: [0, TRANSFORM_START, TRANSFORM_END],
-    outputRange: [1, 0.85, 0],
-    extrapolate: 'clamp',
-  });
-  const bigGridScale = scrollY.interpolate({
-    inputRange: [0, TRANSFORM_END],
-    outputRange: [1, 0.85],
-    extrapolate: 'clamp',
-  });
-  const bigGridTranslateY = scrollY.interpolate({
-    inputRange: [0, TRANSFORM_END],
-    outputRange: [0, -20],
-    extrapolate: 'clamp',
-  });
-  const pillRowOpacity = scrollY.interpolate({
-    inputRange: [TRANSFORM_START, TRANSFORM_END],
-    outputRange: [0, 1],
-    extrapolate: 'clamp',
-  });
-  const pillRowTranslateY = scrollY.interpolate({
-    inputRange: [TRANSFORM_START, TRANSFORM_END],
-    outputRange: [-12, 0],
-    extrapolate: 'clamp',
-  });
-
+  // Location
   useEffect(() => {
     (async () => {
-      let { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') { setLocationName('Juazeiro do Norte, CE'); return; }
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') return;
       try {
-        let location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        let geocode = await Location.reverseGeocodeAsync({ latitude: location.coords.latitude, longitude: location.coords.longitude });
-        if (geocode?.length > 0) {
-          const place = geocode[0];
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const geo = await Location.reverseGeocodeAsync({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
+        if (geo?.length > 0) {
+          const place = geo[0];
           const city = place.city || place.subregion || place.district || 'Cidade Desconhecida';
           setLocationName(`${city}${place.region ? ', ' + place.region : ''}`);
         }
-      } catch { setLocationName('Localização Indisponível'); }
+      } catch { /* keep default */ }
     })();
   }, []);
 
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-
+  // Public data
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setCurrentUserId(session?.user?.id ?? null);
-    });
-    const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
-      setCurrentUserId(session?.user?.id ?? null);
-    });
-    return () => sub.subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    async function fetchPublicData() {
+    (async () => {
       try {
         setErrorMsg(null);
-
-        // Carrossel mostra apenas cupons com campanha de banner ativa e paga
         const nowIso = new Date().toISOString();
-        const { data: campaignData, error: campaignError } = await supabase
+        const { data: campaignData } = await supabase
           .from('banner_campaigns')
           .select('id_cupom, coupons:id_cupom (id, titulo, data_validade, banner_url, stores (nome, logo_url))')
           .eq('status', 'ativa')
@@ -129,73 +103,69 @@ export default function HomeScreen() {
           .gte('data_fim', nowIso)
           .not('id_cupom', 'is', null)
           .limit(10);
-        if (campaignError) throw campaignError;
-        const activeBanners = (campaignData ?? [])
+        const banners = (campaignData ?? [])
           .map((row: any) => row.coupons)
           .filter((c: any) => c && new Date(c.data_validade).getTime() > Date.now())
           .slice(0, 5);
-        setBannerOffers(activeBanners as unknown as CouponOffer[]);
+        setBannerOffers(banners as unknown as CouponOffer[]);
 
-        const { data: storeData, error: storeError } = await supabase
+        const { data: storeData } = await supabase
           .from('stores')
           .select('id, nome, logo_url, categoria')
           .order('nome', { ascending: true })
           .limit(10);
-        if (storeError) throw storeError;
-        if (storeData) setNearbyStores(storeData);
+        if (storeData) {
+          const counts = await fetchCouponCounts(storeData.map(s => s.id));
+          setNearbyStores(storeData.map(s => ({ ...s, coupon_count: counts[s.id] || 0 })) as Store[]);
+        }
 
         const now = new Date();
-        const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000).toISOString();
-        const { count: expiringCount } = await supabase
+        const threeDaysFromNow = new Date(now.getTime() + 3 * 86400000).toISOString();
+        const { count } = await supabase
           .from('coupons')
           .select('id', { count: 'exact', head: true })
           .lte('data_validade', threeDaysFromNow)
           .gte('data_validade', now.toISOString());
-        setUnreadCount(expiringCount || 0);
+        setUnreadCount(count || 0);
       } catch (err: any) {
-        setErrorMsg(err?.message || 'Ocorreu um erro ao carregar as ofertas.');
+        setErrorMsg(err?.message || 'Erro ao carregar.');
       } finally {
         setLoading(false);
       }
-    }
-    fetchPublicData();
+    })();
   }, []);
 
-  const fetchUserData = useCallback(async (userId: string) => {
+  // Favorites
+  const fetchFavorites = useCallback(async (userId: string) => {
     const { data: favData } = await supabase
       .from('store_favorites')
       .select('stores (id, nome, logo_url, categoria)')
       .eq('id_usuario', userId)
       .limit(10);
-    const favStores = (favData ?? []).map((f: any) => f.stores).filter(Boolean) as Store[];
-    setFavoriteStores(favStores);
+    setFavoriteStores((favData ?? []).map((f: any) => f.stores).filter(Boolean) as Store[]);
   }, []);
 
   useEffect(() => {
-    if (!currentUserId) {
+    const userId = session?.user?.id;
+    if (!userId) {
       setFavoriteStores([]);
       return;
     }
-
-    fetchUserData(currentUserId);
-
-    const channel = supabase.channel(`home-user-${currentUserId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'store_favorites', filter: `id_usuario=eq.${currentUserId}` },
-        () => fetchUserData(currentUserId)
-      )
+    fetchFavorites(userId);
+    const channel = supabase.channel(`home-fav-${userId}`)
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'store_favorites', filter: `id_usuario=eq.${userId}` },
+        () => fetchFavorites(userId))
       .subscribe();
-
     return () => { supabase.removeChannel(channel); };
-  }, [currentUserId, fetchUserData]);
+  }, [session?.user?.id, fetchFavorites]);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (currentUserId) fetchUserData(currentUserId);
-    }, [currentUserId, fetchUserData])
-  );
+  useFocusEffect(useCallback(() => {
+    const userId = session?.user?.id;
+    if (userId) fetchFavorites(userId);
+  }, [session?.user?.id, fetchFavorites]));
 
+  // All stores pagination
   const fetchMoreStores = useCallback(async () => {
     if (isFetchingMore.current || !allStoresHasMore || allStoresLoading) return;
     isFetchingMore.current = true;
@@ -203,21 +173,18 @@ export default function HomeScreen() {
     try {
       const from = allStoresPage * PAGE_SIZE;
       const to = from + PAGE_SIZE - 1;
-      const { data, error } = await supabase
+      const { data } = await supabase
         .from('stores')
         .select('id, nome, logo_url, categoria')
         .order('nome', { ascending: true })
         .range(from, to);
-      if (error) throw error;
       if (data) {
-        const ids = data.map(s => s.id);
-        const counts = await fetchCouponCounts(ids);
-        const withCounts: Store[] = data.map(s => ({ ...s, coupon_count: counts[s.id] || 0 }));
-        setAllStores(prev => [...prev, ...withCounts]);
-        setAllStoresPage(prev => prev + 1);
+        const counts = await fetchCouponCounts(data.map(s => s.id));
+        setAllStores(prev => [...prev, ...data.map(s => ({ ...s, coupon_count: counts[s.id] || 0 } as Store))]);
+        setAllStoresPage(p => p + 1);
         if (data.length < PAGE_SIZE) setAllStoresHasMore(false);
       }
-    } catch { /* silently ignore */ } finally {
+    } catch { /* swallow */ } finally {
       setAllStoresLoading(false);
       isFetchingMore.current = false;
     }
@@ -225,416 +192,374 @@ export default function HomeScreen() {
 
   useEffect(() => { fetchMoreStores(); }, []);
 
+  // Featured banner rotation
   const bannerRef = useRef<FlatList>(null);
   const activeBannerIndexRef = useRef(0);
-
   const handleBannerScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const idx = Math.round(e.nativeEvent.contentOffset.x / width);
+    const idx = Math.round(e.nativeEvent.contentOffset.x / (width - 40));
     activeBannerIndexRef.current = idx;
     setActiveBannerIndex(idx);
   }, []);
-
-  const bannerCountForEffect = Math.min(bannerOffers.length, 3);
-  useEffect(() => {
-    if (bannerCountForEffect <= 1) return;
-    const timer = setInterval(() => {
-      const next = (activeBannerIndexRef.current + 1) % bannerCountForEffect;
-      bannerRef.current?.scrollToOffset({ offset: next * width, animated: true });
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [bannerCountForEffect]);
-
-  const handleCategoryPress = (categoryName: string) => {
-    router.push({ pathname: '/(tabs)/categorias', params: { filter: categoryName } } as any);
-  };
-
-  const handleStorePress = (storeId: string) => {
-    router.push(('/loja/' + storeId) as any);
-  };
-
-  const handleRedeemCoupon = (couponId: string) =>
-    redeemCoupon(couponId, {
-      onRequireLogin: () => router.push('/login' as any),
-      onRequireSubscription: () => router.push('/assinatura' as any),
-    });
-
   const bannerCount = Math.min(bannerOffers.length, 3);
+  useEffect(() => {
+    if (bannerCount <= 1) return;
+    const t = setInterval(() => {
+      const next = (activeBannerIndexRef.current + 1) % bannerCount;
+      bannerRef.current?.scrollToOffset({ offset: next * (width - 40), animated: true });
+    }, 5000);
+    return () => clearInterval(t);
+  }, [bannerCount]);
 
-  const StoreLogoCard = ({ item, style }: { item: Store; style?: any }) => (
-    <TouchableOpacity style={[s.nearbyCard, style]} activeOpacity={0.8} onPress={() => handleStorePress(item.id)}>
-      <View style={s.nearbyLogoWrap}>
-        {item.logo_url ? (
-          <Image source={{ uri: resolveStorageUrl(item.logo_url) }} style={s.nearbyLogo} resizeMode="contain" />
-        ) : (
-          <View style={s.nearbyLogoPlaceholder}>
-            <Text style={s.nearbyLogoLetter}>{item.nome?.charAt(0) || 'L'}</Text>
-          </View>
-        )}
-      </View>
-      <Text style={s.nearbyName} numberOfLines={1}>{item.nome || 'Loja'}</Text>
-      <Text style={s.nearbyCategory} numberOfLines={1}>{item.categoria || 'Geral'}</Text>
-    </TouchableOpacity>
-  );
+  const handleCategoryPress = (categoryName: string) =>
+    router.push({ pathname: '/(tabs)/categorias', params: { filter: categoryName } } as any);
+  const handleStorePress = (storeId: string) => router.push(('/loja/' + storeId) as any);
+  const handleNotifications = () => { setUnreadCount(0); router.push('/notificacoes' as any); };
 
-  const LOCATION_ROW_HEIGHT = 64;
+  const userName = profile?.nome?.split(' ')[0] ?? 'visitante';
+
+  const featured = bannerOffers[0];
+  const featuredColor = featured ? colorForId(featured.id) : tokens.amber;
+  const featuredInitials = featured ? initialsOf(featured.stores?.nome) : 'JC';
+  const featuredUntil = featured
+    ? new Date(featured.data_validade).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })
+    : '';
 
   return (
-    <View style={s.screen}>
-      {/* FIXED LOCATION HEADER */}
-      <View style={[s.fixedHeader, { paddingTop: insets.top }]}>
-        <View style={s.locationRow}>
-          <View style={s.locationPin}>
-            <FontAwesome name="map-marker" size={18} color="#ffffff" />
-          </View>
-          <Text style={s.locationText} numberOfLines={1}>{locationName}</Text>
-          <FontAwesome name="angle-down" size={18} color="#6b7280" style={{ marginLeft: 6 }} />
-          <View style={{ flex: 1 }} />
-          <TouchableOpacity
-            onPress={() => { setUnreadCount(0); router.push('/notificacoes' as any); }}
-            style={s.bellBtn}
-            activeOpacity={0.7}
-          >
-            <FontAwesome name="bell" size={20} color="#0d9488" />
-            {unreadCount > 0 && (
-              <View style={s.notifBadge}>
-                <Text style={s.notifBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
-              </View>
-            )}
-          </TouchableOpacity>
-        </View>
+    <View style={{ flex: 1, backgroundColor: palette.bg }}>
+      {/* sticky header */}
+      <View style={{
+        paddingTop: insets.top, backgroundColor: palette.bg,
+        borderBottomWidth: 1, borderBottomColor: palette.line + '33',
+      }}>
+        <TopLocation
+          city={locationName}
+          onBell={handleNotifications}
+          hasUnread={unreadCount > 0}
+        />
       </View>
 
-      {/* STICKY PILL ROW (fades in on scroll) */}
-      <Animated.View
-        pointerEvents="box-none"
-        style={[
-          s.stickyPillRow,
-          {
-            top: insets.top + LOCATION_ROW_HEIGHT,
-            opacity: pillRowOpacity,
-            transform: [{ translateY: pillRowTranslateY }],
-          },
-        ]}
-      >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 10 }}
-        >
-          {topCategories.map(cat => (
-            <TouchableOpacity
-              key={cat.name}
-              style={s.pillChip}
-              activeOpacity={0.8}
-              onPress={() => handleCategoryPress(cat.name)}
-            >
-              <FontAwesome name={cat.icon} size={13} color={cat.color} style={{ marginRight: 6 }} />
-              <Text style={s.pillChipText} numberOfLines={1}>{cat.name}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </Animated.View>
-
-      <Animated.ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + LOCATION_ROW_HEIGHT, paddingBottom: 120 }}
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: 120 }}
         showsVerticalScrollIndicator={false}
-        scrollEventThrottle={16}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          {
-            useNativeDriver: true,
-            listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-              const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
-              if (allStoresHasMore && layoutMeasurement.height + contentOffset.y >= contentSize.height - 300) {
-                fetchMoreStores();
-              }
-            },
-          }
-        )}
+        onScroll={(e) => {
+          const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+          if (allStoresHasMore && layoutMeasurement.height + contentOffset.y >= contentSize.height - 300) fetchMoreStores();
+        }}
+        scrollEventThrottle={400}
       >
-        {/* CATEGORIAS GRANDES - transformam ao scrollar */}
-        <Animated.View
-          style={[
-            s.categoriesRow,
-            {
-              opacity: bigGridOpacity,
-              transform: [{ scale: bigGridScale }, { translateY: bigGridTranslateY }],
-            },
-          ]}
-        >
-          {topCategories.map(cat => (
-            <TouchableOpacity key={cat.name} style={s.categoryItem} activeOpacity={0.75} onPress={() => handleCategoryPress(cat.name)}>
-              <LinearGradient colors={cat.gradient as any} style={s.categoryIcon}>
-                <FontAwesome name={cat.icon} size={32} color={cat.color} />
-              </LinearGradient>
-              <Text style={s.categoryLabel} numberOfLines={2}>{cat.name}</Text>
-            </TouchableOpacity>
-          ))}
-        </Animated.View>
-
-        {/* CARROSSEL DE DESTAQUES */}
-      {loading ? (
-        <ActivityIndicator size="large" color="#14b8a6" style={{ marginTop: 24 }} />
-      ) : errorMsg ? (
-        <View style={s.errorBox}><Text style={s.errorText}>{errorMsg}</Text></View>
-      ) : (
-        <View style={{ marginTop: 24 }}>
-          <FlatList
-            ref={bannerRef}
-            horizontal pagingEnabled showsHorizontalScrollIndicator={false}
-            data={bannerOffers.slice(0, 3)}
-            keyExtractor={(item) => item.id}
-            onScroll={handleBannerScroll}
-            scrollEventThrottle={16}
-            renderItem={({ item, index }) => (
-              <View style={{ width }}>
-                <TouchableOpacity activeOpacity={0.9} onPress={() => handleRedeemCoupon(item.id)} style={{ marginHorizontal: 20 }}>
-                  {item.banner_url ? (
-                    <View style={s.heroCard}>
-                      <Image source={{ uri: resolveStorageUrl(item.banner_url) }} style={s.heroBannerImg} resizeMode="cover" />
-                      <LinearGradient
-                        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.75)'] as any}
-                        start={{ x: 0, y: 0.3 }}
-                        end={{ x: 0, y: 1 }}
-                        style={StyleSheet.absoluteFillObject}
-                      />
-                      <View style={s.heroBannerFooter}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={s.heroBannerTitle} numberOfLines={1}>{item.titulo}</Text>
-                          <Text style={s.heroBannerStore} numberOfLines={1}>{item.stores?.nome}</Text>
-                          <Text style={s.heroBannerDate}>
-                            Válido até {new Date(item.data_validade).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}
-                          </Text>
-                        </View>
-                        {item.stores?.logo_url ? (
-                          <Image source={{ uri: resolveStorageUrl(item.stores.logo_url) }} style={s.heroBannerLogo} />
-                        ) : null}
-                      </View>
-                    </View>
-                  ) : (
-                    <LinearGradient colors={CARD_GRADIENTS[index % CARD_GRADIENTS.length] as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.heroCard}>
-                      <View style={s.heroCardContent}>
-                        <Text style={s.heroTitle} numberOfLines={1}>{item.titulo}</Text>
-                        <Text style={s.heroStore} numberOfLines={1}>{item.stores?.nome}</Text>
-                        <Text style={s.heroValidLabel}>Válido até</Text>
-                        <Text style={s.heroDate}>
-                          {new Date(item.data_validade).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })}
-                        </Text>
-                      </View>
-                      <View style={s.heroLogoWrap}>
-                        {item.stores?.logo_url ? (
-                          <Image source={{ uri: resolveStorageUrl(item.stores.logo_url) }} style={s.heroLogo} resizeMode="cover" />
-                        ) : (
-                          <View style={s.heroLogoPlaceholder}>
-                            <Text style={s.heroLogoLetter}>{item.stores?.nome?.charAt(0) || 'L'}</Text>
-                          </View>
-                        )}
-                      </View>
-                    </LinearGradient>
-                  )}
-                </TouchableOpacity>
-              </View>
+        {/* Greeting */}
+        <View style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20 }}>
+          <Text style={{ fontFamily: fonts.display, fontSize: 32, color: palette.ink, letterSpacing: -0.5, lineHeight: 34 }}>
+            Oi, {userName}.
+          </Text>
+          <Text style={{ fontFamily: fonts.ui, fontSize: 15, color: palette.inkMuted, marginTop: 4 }}>
+            {totalSaved > 0 ? (
+              <>
+                Você já economizou{' '}
+                <Text style={{ fontFamily: fonts.uiBold, color: accent }}>R$ {totalSaved.toFixed(2).replace('.', ',')}</Text>
+                {' '}com a gente.
+              </>
+            ) : (
+              'Veja os cupons em destaque na sua região.'
             )}
-          />
-          <View style={s.dotsRow}>
-            {Array.from({ length: bannerCount }).map((_, i) => (
-              <View key={i} style={[s.dot, i === activeBannerIndex && s.dotActive]} />
+          </Text>
+        </View>
+
+        {/* Tier hero — derivado de cupons resgatados (real) */}
+        {session ? (
+          <View style={{ paddingHorizontal: 20 }}>
+            <View style={{
+              borderRadius: 24, padding: 20, position: 'relative', overflow: 'hidden',
+              backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line,
+            }}>
+              <View style={{
+                position: 'absolute', right: -50, top: -50,
+                width: 180, height: 180, borderRadius: 90,
+                backgroundColor: accent + '28',
+              }} />
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ fontSize: 11, fontFamily: fonts.uiSemiBold, color: palette.inkMuted, letterSpacing: 1.2, textTransform: 'uppercase' }}>
+                    Seu nível
+                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', marginTop: 4, marginBottom: 8 }}>
+                    <Text style={{ fontFamily: fonts.displayBold, fontSize: 36, color: accent, letterSpacing: -1, lineHeight: 38 }}>
+                      Romeiro {tier.name}
+                    </Text>
+                  </View>
+                </View>
+                <View style={{
+                  flexDirection: 'row', alignItems: 'center', gap: 4,
+                  paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999,
+                  backgroundColor: dark ? `${accent}26` : `${accent}15`,
+                  borderWidth: 1, borderColor: accent + '33',
+                }}>
+                  <Ic.Ticket size={12} color={accent} />
+                  <Text style={{ fontSize: 11, fontFamily: fonts.uiBold, color: accent, letterSpacing: 0.3 }}>
+                    {redeemedCount} {redeemedCount === 1 ? 'cupom' : 'cupons'}
+                  </Text>
+                </View>
+              </View>
+              {tier.next ? (
+                <View style={{ marginTop: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <Text style={{ fontSize: 11, fontFamily: fonts.uiMedium, color: palette.inkMuted }}>
+                      Faltam {tier.toNext} {tier.toNext === 1 ? 'cupom' : 'cupons'} para Romeiro {tier.next}
+                    </Text>
+                    <Text style={{ fontSize: 11, fontFamily: fonts.uiMedium, color: palette.inkMuted }}>
+                      {Math.round(tier.progress * 100)}%
+                    </Text>
+                  </View>
+                  <View style={{
+                    height: 6, borderRadius: 3, overflow: 'hidden',
+                    backgroundColor: dark ? 'rgba(255,255,255,0.08)' : tokens.creamDeep,
+                  }}>
+                    <View style={{ height: '100%', width: `${tier.progress * 100}%`, backgroundColor: accent }} />
+                  </View>
+                </View>
+              ) : (
+                <Text style={{ fontSize: 12, fontFamily: fonts.uiMedium, color: palette.inkMuted, marginTop: 4 }}>
+                  Você é o nível mais alto. Continue resgatando.
+                </Text>
+              )}
+            </View>
+          </View>
+        ) : null}
+
+        {/* 2 stats strip — sequência removida (sem função no backend) */}
+        <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 14 }}>
+          {[
+            { v: `R$ ${totalSaved.toFixed(2).replace('.', ',')}`, l: 'Economizado', Icon: Ic.Tag },
+            { v: redeemedCount, l: 'Cupons usados', Icon: Ic.Ticket },
+          ].map((stat, i) => (
+            <Card key={i} pad={12} radius={14} style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+                <stat.Icon size={14} color={accent} />
+                <Text style={{ fontSize: 10, color: palette.inkMuted, fontFamily: fonts.uiMedium, letterSpacing: 0.3, textTransform: 'uppercase' }}>
+                  {stat.l}
+                </Text>
+              </View>
+              <Text style={{ fontFamily: fonts.display, fontSize: 22, color: palette.ink, letterSpacing: -0.5, lineHeight: 24 }}>
+                {stat.v}
+              </Text>
+            </Card>
+          ))}
+        </View>
+
+        {/* Featured */}
+        <View style={{ paddingTop: 22, paddingHorizontal: 20, paddingBottom: 8 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+            <Text style={{ fontFamily: fonts.display, fontSize: 24, color: palette.ink, letterSpacing: -0.5 }}>Em destaque</Text>
+            <Pressable onPress={() => router.push('/(tabs)/lojas' as any)}>
+              <Text style={{ color: accent, fontSize: 13, fontFamily: fonts.uiSemiBold }}>Ver todos ›</Text>
+            </Pressable>
+          </View>
+
+          {loading ? (
+            <ActivityIndicator size="large" color={accent} style={{ marginVertical: 24 }} />
+          ) : errorMsg ? (
+            <Text style={{ color: tokens.rose, fontSize: 13 }}>{errorMsg}</Text>
+          ) : featured ? (
+            <Pressable
+              onPress={() => router.push(('/resgate/' + featured.id) as any)}
+              style={{
+                borderRadius: 22, overflow: 'hidden',
+                aspectRatio: 16 / 10, backgroundColor: featuredColor,
+                shadowColor: featuredColor, shadowOpacity: 0.27, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 6,
+              }}
+            >
+              <Svg width="100%" height="100%" style={{ position: 'absolute', opacity: 0.22 }}>
+                <Defs>
+                  <Pattern id="dots" x="0" y="0" width="22" height="22" patternUnits="userSpaceOnUse">
+                    <SvgCircle cx="2" cy="2" r="1.2" fill="#fff" />
+                  </Pattern>
+                </Defs>
+                <Rect width="100%" height="100%" fill="url(#dots)" />
+              </Svg>
+              <View style={{
+                position: 'absolute', right: -30, top: '50%',
+                width: 180, height: 180, borderRadius: 90,
+                backgroundColor: featuredColor + 'ee',
+                alignItems: 'center', justifyContent: 'center',
+                transform: [{ translateY: -90 }],
+              }}>
+                <Text style={{ fontFamily: fonts.displayBold, fontSize: 96, color: '#ffffff22', letterSpacing: -2 }}>{featuredInitials}</Text>
+              </View>
+              <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: 18 }}>
+                <View style={{ alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, backgroundColor: '#fff', marginBottom: 8 }}>
+                  <Text style={{ color: featuredColor, fontSize: 11, fontFamily: fonts.uiBold, letterSpacing: 0.4 }}>OFERTA</Text>
+                </View>
+                <Text style={{ color: '#fff', fontFamily: fonts.display, fontSize: 26, letterSpacing: -0.5, lineHeight: 28 }}>
+                  {featured.titulo}
+                </Text>
+                {featured.stores?.nome ? (
+                  <Text style={{ color: '#ffffffd9', fontSize: 12, marginTop: 4, fontFamily: fonts.ui }}>
+                    {featured.stores.nome}{featuredUntil ? ` · Válido até ${featuredUntil}` : ''}
+                  </Text>
+                ) : null}
+              </View>
+              <View style={{
+                position: 'absolute', top: 14, right: 14,
+                flexDirection: 'row', alignItems: 'center', gap: 6,
+                backgroundColor: '#fff', borderRadius: 10, padding: 6,
+              }}>
+                <View style={{ width: 18, height: 18, borderRadius: 4, backgroundColor: featuredColor }} />
+                <Text style={{ fontSize: 11, fontFamily: fonts.uiSemiBold, color: tokens.ink }}>
+                  {featured.stores?.nome ?? 'JuaCupons'}
+                </Text>
+              </View>
+            </Pressable>
+          ) : (
+            <View style={{
+              borderRadius: 22, padding: 24,
+              backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line,
+              alignItems: 'center',
+            }}>
+              <Text style={{ color: palette.inkMuted, fontFamily: fonts.ui, fontSize: 13 }}>
+                Nenhuma oferta em destaque agora.
+              </Text>
+            </View>
+          )}
+
+          {bannerCount > 1 ? (
+            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 12 }}>
+              {Array.from({ length: bannerCount }).map((_, i) => (
+                <View key={i} style={{
+                  width: i === activeBannerIndex ? 20 : 6,
+                  height: 6, borderRadius: 3,
+                  backgroundColor: i === activeBannerIndex ? accent : palette.line,
+                }} />
+              ))}
+            </View>
+          ) : null}
+        </View>
+
+        {/* Categorias strip */}
+        <View style={{ paddingTop: 18, paddingBottom: 8 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', paddingHorizontal: 20, marginBottom: 12 }}>
+            <Text style={{ fontFamily: fonts.display, fontSize: 22, color: palette.ink, letterSpacing: -0.5 }}>Categorias</Text>
+            <Pressable onPress={() => router.push('/(tabs)/categorias' as any)}>
+              <Text style={{ color: accent, fontSize: 13, fontFamily: fonts.uiSemiBold }}>Ver todas ›</Text>
+            </Pressable>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+            {categories.slice(0, 8).map(cat => (
+              <Pressable
+                key={cat.name}
+                onPress={() => handleCategoryPress(cat.name)}
+                style={{
+                  width: 132, paddingVertical: 18, paddingHorizontal: 14,
+                  alignItems: 'center', gap: 10,
+                  backgroundColor: palette.card,
+                  borderRadius: 18, borderWidth: 1, borderColor: palette.line,
+                }}
+              >
+                <View style={{
+                  width: 52, height: 52, borderRadius: 14,
+                  backgroundColor: cat.color + '22',
+                  alignItems: 'center', justifyContent: 'center',
+                }}>
+                  <FontAwesome name={cat.icon} size={26} color={cat.color} />
+                </View>
+                <Text style={{ fontSize: 13, fontFamily: fonts.uiSemiBold, color: palette.ink, textAlign: 'center' }} numberOfLines={1}>
+                  {cat.name}
+                </Text>
+                <Text style={{ fontSize: 11, color: palette.inkMuted, fontFamily: fonts.uiMedium }}>
+                  {cat.count} loja{cat.count !== 1 ? 's' : ''}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+
+        {/* Perto de você */}
+        <View style={{ paddingTop: 22, paddingHorizontal: 20, paddingBottom: 8 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 4 }}>
+            <Text style={{ fontFamily: fonts.display, fontSize: 22, color: palette.ink, letterSpacing: -0.5 }}>
+              Perto de você
+            </Text>
+            <Pressable onPress={() => router.push('/(tabs)/lojas' as any)}>
+              <Text style={{ color: accent, fontSize: 13, fontFamily: fonts.uiSemiBold }}>Ver todas ›</Text>
+            </Pressable>
+          </View>
+          <Text style={{ fontSize: 12, color: palette.inkMuted, marginBottom: 14 }}>
+            {nearbyStores.length > 0 ? `${nearbyStores.length} encontrada${nearbyStores.length !== 1 ? 's' : ''} em 3 km` : 'Buscando lojas próximas...'}
+          </Text>
+          <View style={{ gap: 10 }}>
+            {nearbyStores.map(s => (
+              <StoreRow
+                key={s.id}
+                store={{
+                  id: s.id,
+                  name: s.nome,
+                  initials: initialsOf(s.nome),
+                  color: colorForId(s.id),
+                  tag: s.categoria ?? undefined,
+                  coupons: s.coupon_count ?? 0,
+                  logoUrl: s.logo_url,
+                }}
+                onPress={() => handleStorePress(s.id)}
+              />
             ))}
           </View>
         </View>
-      )}
 
-      {/* PERTO DE VOCÊ */}
-      <Text style={s.sectionTitle}>Perto de Você</Text>
-      {nearbyStores.length === 0 && !loading ? (
-        <Text style={{ paddingHorizontal: 20, color: '#6b7280' }}>Nenhuma loja encontrada.</Text>
-      ) : (
-        <FlatList
-          horizontal showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingLeft: 20, paddingBottom: 8 }}
-          data={nearbyStores}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => <StoreLogoCard item={item} />}
-        />
-      )}
-
-      {/* SUAS FAVORITAS */}
-      {favoriteStores.length > 0 && (
-        <>
-          <View style={s.sectionRow}>
-            <Text style={s.sectionTitle}>Suas Favoritas</Text>
-            <TouchableOpacity onPress={() => router.push({ pathname: '/(tabs)/lojas', params: { filter: 'Meus Favoritos' } } as any)}>
-              <Text style={s.sectionLink}>Ver todas ›</Text>
-            </TouchableOpacity>
+        {/* Suas favoritas */}
+        {favoriteStores.length > 0 ? (
+          <View style={{ paddingTop: 18, paddingBottom: 8 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', paddingHorizontal: 20, marginBottom: 12 }}>
+              <Text style={{ fontFamily: fonts.display, fontSize: 22, color: palette.ink, letterSpacing: -0.5 }}>Suas favoritas</Text>
+              <Pressable onPress={() => router.push('/(tabs)/lojas' as any)}>
+                <Text style={{ color: accent, fontSize: 13, fontFamily: fonts.uiSemiBold }}>Ver todas ›</Text>
+              </Pressable>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+              {favoriteStores.slice(0, 6).map(fav => (
+                <Pressable
+                  key={fav.id}
+                  onPress={() => handleStorePress(fav.id)}
+                  style={{ width: 140 }}
+                >
+                  <View style={{
+                    width: 140, height: 140, borderRadius: 18,
+                    backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line,
+                    alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+                    position: 'relative',
+                  }}>
+                    {fav.logo_url ? (
+                      <Image
+                        source={{ uri: resolveStorageUrl(fav.logo_url) }}
+                        style={{ width: 80, height: 80, borderRadius: 20 }}
+                        resizeMode="contain"
+                      />
+                    ) : (
+                      <StoreLogo initials={initialsOf(fav.nome)} color={colorForId(fav.id)} size={80} radius={20} />
+                    )}
+                    <View style={{
+                      position: 'absolute', top: 8, right: 8,
+                      width: 28, height: 28, borderRadius: 14,
+                      backgroundColor: 'rgba(255,255,255,0.92)',
+                      alignItems: 'center', justifyContent: 'center',
+                    }}>
+                      <Ic.Heart size={14} color={tokens.rose} filled />
+                    </View>
+                  </View>
+                  <Text style={{ fontSize: 13, fontFamily: fonts.uiSemiBold, color: palette.ink, marginTop: 10 }} numberOfLines={1}>
+                    {fav.nome}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: palette.inkMuted, marginTop: 2 }} numberOfLines={1}>
+                    {fav.categoria || 'Loja'}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
           </View>
-          <FlatList
-            horizontal showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingLeft: 20, paddingBottom: 8 }}
-            data={favoriteStores}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <StoreLogoCard item={item} />}
-          />
-        </>
-      )}
+        ) : null}
 
-      {/* TODAS AS LOJAS */}
-      <View style={s.sectionRow}>
-        <Text style={s.sectionTitle}>Todas as Lojas</Text>
-        <TouchableOpacity onPress={() => router.push('/(tabs)/lojas' as any)}>
-          <Text style={s.sectionLink}>Ver mais ›</Text>
-        </TouchableOpacity>
-      </View>
-      <View style={s.storeListWrap}>
-        {allStores.map(item => (
-          <View key={item.id} style={{ marginBottom: 14 }}>
-            <StoreListCard item={item} onPress={handleStorePress} />
-          </View>
-        ))}
-      </View>
-      {allStoresLoading && <ActivityIndicator size="small" color="#14b8a6" style={{ marginVertical: 16 }} />}
-      {!allStoresHasMore && allStores.length > 0 && (
-        <Text style={s.endText}>Todas as lojas foram carregadas</Text>
-      )}
-
-      </Animated.ScrollView>
+        {allStoresLoading ? (
+          <ActivityIndicator size="small" color={accent} style={{ marginTop: 16 }} />
+        ) : null}
+      </ScrollView>
     </View>
   );
 }
-
-const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#f8fafc' },
-  fixedHeader: {
-    position: 'absolute',
-    top: 0, left: 0, right: 0,
-    backgroundColor: '#f8fafc',
-    zIndex: 20,
-  },
-  stickyPillRow: {
-    position: 'absolute',
-    left: 0, right: 0,
-    backgroundColor: '#f8fafc',
-    zIndex: 15,
-    paddingTop: 2,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
-  },
-  pillChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 20,
-    marginRight: 8,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  pillChipText: {
-    color: '#334155',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  bellBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#ffffff',
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  locationRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12, height: 64 },
-  locationPin: {
-    width: 32, height: 32, borderRadius: 10, backgroundColor: '#14b8a6',
-    justifyContent: 'center', alignItems: 'center', marginRight: 10,
-    shadowColor: '#14b8a6', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 6, elevation: 4,
-  },
-  locationText: { color: '#1f2937', fontWeight: '700', fontSize: 17, letterSpacing: -0.2 },
-
-  errorBox: { margin: 20, padding: 20, backgroundColor: '#fef2f2', borderRadius: 20, borderWidth: 1, borderColor: '#fecaca' },
-  errorText: { color: '#dc2626', fontWeight: '700', textAlign: 'center' },
-
-  heroCard: {
-    height: 220, borderRadius: 28, overflow: 'hidden', flexDirection: 'row',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 12,
-  },
-  heroCardContent: { flex: 1, padding: 24, justifyContent: 'center' },
-  heroTitle: { color: '#fbbf24', fontWeight: '900', fontSize: 38, lineHeight: 42, textShadowColor: 'rgba(0,0,0,0.3)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 4 },
-  heroStore: { color: '#ffffff', fontWeight: '800', fontSize: 26, marginTop: 4, textShadowColor: 'rgba(0,0,0,0.2)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },
-  heroValidLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 13, fontWeight: '600', marginTop: 16, marginBottom: 4 },
-  heroDate: { color: '#ffffff', fontSize: 16, fontWeight: '800' },
-  heroLogoWrap: { width: 120, backgroundColor: 'rgba(255,255,255,0.95)', justifyContent: 'center', alignItems: 'center', borderTopLeftRadius: 28, borderBottomLeftRadius: 28 },
-  heroLogo: { width: '100%', height: '100%' },
-  heroLogoPlaceholder: { width: 80, height: 80, borderRadius: 24, backgroundColor: '#f3f4f6', justifyContent: 'center', alignItems: 'center' },
-  heroLogoLetter: { fontSize: 40, fontWeight: '900', color: '#9ca3af' },
-
-  heroBannerImg: { width: '100%', height: '100%' },
-  heroBannerFooter: {
-    position: 'absolute', left: 0, right: 0, bottom: 0,
-    paddingHorizontal: 20, paddingVertical: 16,
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-  },
-  heroBannerTitle: {
-    color: '#ffffff', fontWeight: '900', fontSize: 24, letterSpacing: -0.3,
-    textShadowColor: 'rgba(0,0,0,0.4)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3,
-  },
-  heroBannerStore: {
-    color: 'rgba(255,255,255,0.95)', fontWeight: '700', fontSize: 14, marginTop: 2,
-  },
-  heroBannerDate: {
-    color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '600', marginTop: 4,
-  },
-  heroBannerLogo: {
-    width: 48, height: 48, borderRadius: 14,
-    backgroundColor: '#ffffff', borderWidth: 2, borderColor: 'rgba(255,255,255,0.6)',
-  },
-
-  dotsRow: { flexDirection: 'row', justifyContent: 'center', marginTop: 16, gap: 8 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#d1d5db' },
-  dotActive: { width: 24, backgroundColor: '#14b8a6', borderRadius: 6 },
-
-  categoriesRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, marginTop: 14, minHeight: 110 },
-  categoryItem: { alignItems: 'center', width: (width - 48) / 4 },
-  categoryIcon: {
-    width: 72, height: 72, borderRadius: 22, justifyContent: 'center', alignItems: 'center', marginBottom: 8,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 6, elevation: 3,
-  },
-  categoryLabel: { color: '#1f2937', fontSize: 12, fontWeight: '700', textAlign: 'center', letterSpacing: -0.2, lineHeight: 15 },
-
-  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 20 },
-  sectionTitle: { paddingHorizontal: 20, marginTop: 32, marginBottom: 16, fontSize: 22, fontWeight: '900', color: '#111827', letterSpacing: -0.5 },
-  sectionLink: { color: '#0d9488', fontWeight: '700', fontSize: 14, marginTop: 16 },
-
-  nearbyCard: { width: 140, marginRight: 14, alignItems: 'center' },
-  nearbyLogoWrap: {
-    width: 130, height: 130, backgroundColor: '#ffffff', borderRadius: 28, padding: 8,
-    justifyContent: 'center', alignItems: 'center', marginBottom: 10,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 4,
-    borderWidth: 1, borderColor: '#f1f5f9',
-  },
-  nearbyLogo: { width: '100%', height: '100%', borderRadius: 20 },
-  nearbyLogoPlaceholder: { width: 88, height: 88, backgroundColor: '#f1f5f9', borderRadius: 44, justifyContent: 'center', alignItems: 'center' },
-  nearbyLogoLetter: { fontSize: 42, fontWeight: '900', color: '#cbd5e1' },
-  nearbyName: { color: '#1f2937', fontWeight: '700', fontSize: 14, textAlign: 'center' },
-  nearbyCategory: { color: '#6b7280', fontWeight: '600', fontSize: 11, textAlign: 'center', marginTop: 2 },
-
-  storeListWrap: { paddingHorizontal: 16 },
-
-  endText: { textAlign: 'center', color: '#94a3b8', fontSize: 13, fontWeight: '500', paddingVertical: 16 },
-
-  notifBadge: {
-    position: 'absolute', top: -6, right: -8, backgroundColor: '#ef4444',
-    borderRadius: 10, minWidth: 18, height: 18, justifyContent: 'center', alignItems: 'center',
-    paddingHorizontal: 4, borderWidth: 2, borderColor: '#0f766e',
-  },
-  notifBadgeText: { color: '#ffffff', fontSize: 10, fontWeight: '800' },
-});

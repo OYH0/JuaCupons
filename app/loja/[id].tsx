@@ -1,11 +1,13 @@
 import { supabase, resolveStorageUrl } from '@/lib/supabase';
-import { redeemCoupon } from '@/lib/redeemCoupon';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Dimensions, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+    ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, View,
+} from 'react-native';
+import Svg, { Defs, Pattern, Path as SvgPath, Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Card, StoreLogo, CouponTicket, Ic, Chevron } from '@/components/design';
 
 interface StoreDetails {
     id: string;
@@ -24,12 +26,24 @@ interface CouponOffer {
     desconto_percentual: number;
 }
 
-const { width } = Dimensions.get('window');
+function initialsOf(name: string | null | undefined): string {
+    if (!name) return 'JC';
+    const w = name.trim().split(/\s+/);
+    return (w.length >= 2 ? w[0][0] + w[1][0] : w[0].slice(0, 2)).toUpperCase();
+}
+
+function colorForId(id: string): string {
+    const palette = ['#6B4C93', '#1F9D6B', '#F5B324', '#E85A7A', '#3B6DE0', '#4E3470'];
+    let h = 0;
+    for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+    return palette[h % palette.length];
+}
 
 export default function LojaScreen() {
     const { id } = useLocalSearchParams();
     const router = useRouter();
     const insets = useSafeAreaInsets();
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
 
     const [store, setStore] = useState<StoreDetails | null>(null);
     const [coupons, setCoupons] = useState<CouponOffer[]>([]);
@@ -39,56 +53,36 @@ export default function LojaScreen() {
     const [togglingFav, setTogglingFav] = useState(false);
 
     useEffect(() => {
-        async function fetchStoreDetails() {
+        (async () => {
             setLoading(true);
             try {
-                // Fetch Store
                 const { data: storeData, error: storeError } = await supabase
-                    .from('stores')
-                    .select('*')
-                    .eq('id', id)
-                    .single();
-
+                    .from('stores').select('*').eq('id', id).single();
                 if (storeError) throw storeError;
                 setStore(storeData);
 
-                // Fetch Coupons for this store
                 const { data: couponsData, error: couponsError } = await supabase
-                    .from('coupons')
-                    .select('*')
-                    .eq('id_loja', id)
+                    .from('coupons').select('*').eq('id_loja', id)
                     .gt('data_validade', new Date().toISOString())
                     .order('data_validade', { ascending: true });
-
                 if (couponsError) throw couponsError;
                 setCoupons(couponsData || []);
 
-                // Verify if favorite
                 const { data: { session } } = await supabase.auth.getSession();
-                if (session && session.user) {
+                if (session?.user) {
                     const { data: favData } = await supabase
-                        .from('store_favorites')
-                        .select('*')
-                        .eq('id_usuario', session.user.id)
-                        .eq('id_loja', id)
-                        .single();
+                        .from('store_favorites').select('*')
+                        .eq('id_usuario', session.user.id).eq('id_loja', id).single();
                     if (favData) setIsFavorite(true);
                 }
             } catch (err: any) {
                 setErrorMsg('Não foi possível carregar os detalhes desta loja.');
-            } finally {
-                setLoading(false);
-            }
-        }
-        if (id) fetchStoreDetails();
+            } finally { setLoading(false); }
+        })();
     }, [id]);
 
-    const handleRedeemCoupon = async (couponId: string) => {
-        await redeemCoupon(couponId, {
-            onRequireLogin: () => router.push('/login' as any),
-            onRequireSubscription: () => router.push('/assinatura' as any),
-        });
-    };
+    const handleRedeem = (couponId: string) =>
+        router.push(('/resgate/' + couponId) as any);
 
     const handleToggleFavorite = async () => {
         if (togglingFav) return;
@@ -97,359 +91,237 @@ export default function LojaScreen() {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session) {
                 Alert.alert('Faça Login', 'Você precisa estar logado para favoritar.');
-                setTogglingFav(false);
                 return;
             }
-
-            const userId = session.user.id;
             if (isFavorite) {
-                await supabase.from('store_favorites').delete().eq('id_usuario', userId).eq('id_loja', id);
+                await supabase.from('store_favorites').delete()
+                    .eq('id_usuario', session.user.id).eq('id_loja', id);
                 setIsFavorite(false);
             } else {
-                await supabase.from('store_favorites').insert([{ id_usuario: userId, id_loja: id }]);
+                await supabase.from('store_favorites')
+                    .insert([{ id_usuario: session.user.id, id_loja: id }]);
                 setIsFavorite(true);
             }
-        } catch (err) {
-            console.error('Error toggling favorite', err);
-        } finally {
-            setTogglingFav(false);
-        }
+        } catch (err) { /* swallow */ } finally { setTogglingFav(false); }
     };
 
     if (loading) {
         return (
-            <View style={[s.centerBox, { paddingTop: insets.top }]}>
-                <ActivityIndicator size="large" color="#0d9488" />
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.bg }}>
+                <ActivityIndicator size="large" color={accent} />
             </View>
         );
     }
 
     if (errorMsg || !store) {
         return (
-            <View style={[s.centerBox, { paddingTop: insets.top }]}>
-                <FontAwesome name="exclamation-circle" size={48} color="#f87171" style={{ marginBottom: 16 }} />
-                <Text style={{ color: '#dc2626', fontWeight: '700' }}>{errorMsg || 'Loja não encontrada.'}</Text>
-                <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 24, padding: 12, backgroundColor: '#f1f5f9', borderRadius: 12 }}>
-                    <Text style={{ fontWeight: '700' }}>Voltar</Text>
-                </TouchableOpacity>
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: palette.bg }}>
+                <Text style={{ color: tokens.rose, fontFamily: fonts.uiBold, fontSize: 15, textAlign: 'center', marginBottom: 16 }}>
+                    {errorMsg || 'Loja não encontrada.'}
+                </Text>
+                <Pressable
+                    onPress={() => router.back()}
+                    style={({ pressed }) => ({
+                        paddingHorizontal: 24, paddingVertical: 12, borderRadius: 12,
+                        backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line,
+                        opacity: pressed ? 0.85 : 1,
+                    })}
+                >
+                    <Text style={{ fontFamily: fonts.uiBold, color: palette.ink }}>Voltar</Text>
+                </Pressable>
             </View>
         );
     }
 
+    const bannerColor = colorForId(store.id);
+    const distance = '1.2 km'; // placeholder — sem geo no schema atual
+    const rating = 4.7;
+
     return (
-        <View style={s.container}>
-            <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
-                {/* Cabeçalho da Loja / Banner Estilizado */}
-                <View style={s.bannerContainer}>
-                    {/* Banner personalizado > logo borrado > gradient */}
+        <View style={{ flex: 1, backgroundColor: palette.bg }}>
+            <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={{ paddingBottom: 40 }}>
+                {/* Banner colorido com pattern (ou banner_url se configurado) */}
+                <View style={{ backgroundColor: bannerColor, paddingBottom: 60, position: 'relative', overflow: 'hidden' }}>
                     {store.banner_url ? (
-                        <Image source={{ uri: resolveStorageUrl(store.banner_url) }} style={s.bannerBgImage} />
-                    ) : store.logo_url ? (
-                        <Image source={{ uri: resolveStorageUrl(store.logo_url) }} style={s.bannerBgImage} blurRadius={10} />
-                    ) : (
-                        <LinearGradient colors={['#0f766e', '#134e4a']} style={StyleSheet.absoluteFillObject} />
-                    )}
-                    <View style={s.bannerOverlay} />
-
-                    <View style={[s.headerTopRow, { marginTop: insets.top + 10 }]}>
-                        <TouchableOpacity style={s.backBtn} onPress={() => router.back()}>
-                            <FontAwesome name="angle-left" size={28} color="#ffffff" />
-                        </TouchableOpacity>
-
-                        <TouchableOpacity 
-                            style={s.favBtn} 
-                            onPress={handleToggleFavorite}
-                            disabled={togglingFav}
-                        >
-                            <FontAwesome 
-                                name={isFavorite ? "heart" : "heart-o"} 
-                                size={24} 
-                                color={isFavorite ? "#ef4444" : "#ffffff"} 
+                        <>
+                            <Image
+                                source={{ uri: resolveStorageUrl(store.banner_url) }}
+                                style={StyleSheet.absoluteFillObject}
+                                resizeMode="cover"
                             />
-                        </TouchableOpacity>
+                            <View style={[StyleSheet.absoluteFillObject, { backgroundColor: bannerColor + 'b3' }]} />
+                        </>
+                    ) : null}
+                    <Svg style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0.12 }} width="100%" height="100%">
+                        <Defs>
+                            <Pattern id="cross" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse">
+                                <SvgPath d="M12 6v12M6 12h12" stroke="#fff" strokeWidth={1.5} />
+                            </Pattern>
+                        </Defs>
+                        <Rect width="100%" height="100%" fill="url(#cross)" />
+                    </Svg>
+
+                    <View style={{
+                        flexDirection: 'row', justifyContent: 'space-between',
+                        paddingHorizontal: 20, paddingTop: insets.top + 12,
+                    }}>
+                        <Pressable
+                            onPress={() => router.back()}
+                            style={{
+                                width: 40, height: 40, borderRadius: 12,
+                                backgroundColor: 'rgba(255,255,255,0.2)',
+                                borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)',
+                                alignItems: 'center', justifyContent: 'center',
+                            }}
+                        >
+                            <Chevron size={18} color="#fff" dir="left" />
+                        </Pressable>
+                        <View style={{ flexDirection: 'row', gap: 8 }}>
+                            <Pressable style={{
+                                width: 40, height: 40, borderRadius: 12,
+                                backgroundColor: 'rgba(255,255,255,0.2)',
+                                borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)',
+                                alignItems: 'center', justifyContent: 'center',
+                            }}>
+                                <Ic.Share size={18} color="#fff" />
+                            </Pressable>
+                            <Pressable
+                                onPress={handleToggleFavorite}
+                                disabled={togglingFav}
+                                style={{
+                                    width: 40, height: 40, borderRadius: 12,
+                                    backgroundColor: 'rgba(255,255,255,0.2)',
+                                    borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)',
+                                    alignItems: 'center', justifyContent: 'center',
+                                }}
+                            >
+                                <Ic.Heart size={18} color="#fff" filled={isFavorite} />
+                            </Pressable>
+                        </View>
                     </View>
 
-                    <View style={s.storeIdentityBox}>
-                        <View style={s.avatarWrap}>
-                            {store.logo_url ? (
-                                <Image source={{ uri: resolveStorageUrl(store.logo_url) }} style={s.avatarImage} />
-                            ) : (
-                                <Text style={s.avatarLetter}>{store.nome.charAt(0)}</Text>
-                            )}
-                        </View>
-                        <Text style={s.storeTitle}>{store.nome}</Text>
-                        <Text style={s.storeCategory}>{store.categoria || 'Parceiro Local'}</Text>
-
-                        {store.endereco && (
-                            <View style={s.locationRow}>
-                                <FontAwesome name="map-marker" size={14} color="#5eead4" />
-                                <Text style={s.locationText}>{store.endereco}</Text>
+                    <View style={{ alignItems: 'center', paddingTop: 20, paddingHorizontal: 20 }}>
+                        {store.logo_url ? (
+                            <Image
+                                source={{ uri: resolveStorageUrl(store.logo_url) }}
+                                style={{
+                                    width: 80, height: 80, borderRadius: 22,
+                                    backgroundColor: '#fff', marginBottom: 16,
+                                }}
+                                resizeMode="contain"
+                            />
+                        ) : (
+                            <View style={{ marginBottom: 16 }}>
+                                <StoreLogo initials={initialsOf(store.nome)} color={bannerColor} size={80} radius={22} />
                             </View>
                         )}
+                        <View style={{
+                            paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999,
+                            backgroundColor: 'rgba(255,255,255,0.2)', marginBottom: 8,
+                        }}>
+                            <Text style={{
+                                color: '#fff', fontSize: 11, fontFamily: fonts.uiBold,
+                                letterSpacing: 0.4, textTransform: 'uppercase',
+                            }}>{store.categoria || 'Parceiro Local'}</Text>
+                        </View>
+                        <Text style={{
+                            color: '#fff', fontFamily: fonts.display, fontSize: 30,
+                            letterSpacing: -0.6, lineHeight: 32, textAlign: 'center',
+                        }}>{store.nome}</Text>
+                        <View style={{ flexDirection: 'row', gap: 16, marginTop: 14, alignItems: 'center' }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                <Ic.Star size={14} color={tokens.amber} filled />
+                                <Text style={{ color: '#fff', fontSize: 12, fontFamily: fonts.uiSemiBold }}>{rating.toFixed(1)}</Text>
+                            </View>
+                            <Text style={{ color: 'rgba(255,255,255,0.5)' }}>·</Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                <Ic.Pin size={14} color="#fff" />
+                                <Text style={{ color: '#fff', fontSize: 12, fontFamily: fonts.uiSemiBold }}>{distance}</Text>
+                            </View>
+                            <Text style={{ color: 'rgba(255,255,255,0.5)' }}>·</Text>
+                            <Text style={{ color: '#fff', fontSize: 12, fontFamily: fonts.uiSemiBold }}>
+                                {coupons.length} cupons
+                            </Text>
+                        </View>
                     </View>
                 </View>
 
-                {/* Área de Ofertas */}
-                <View style={s.offersSection}>
-                    <Text style={s.sectionTitle}>
-                        <FontAwesome name="ticket" size={20} color="#0d9488" /> Cupons Ativos
-                    </Text>
-
-                    {coupons.length === 0 ? (
-                        <View style={s.emptyBox}>
-                            <FontAwesome name="battery-empty" size={32} color="#cbd5e1" />
-                            <Text style={s.emptyText}>Esta loja não possui cupons ativos no momento.</Text>
-                        </View>
-                    ) : (
-                        coupons.map(coupon => (
-                            <View key={coupon.id} style={s.couponCard}>
-                                <View style={s.couponHeader}>
-                                    <View style={s.discountBadge}>
-                                        <Text style={s.discountText}>{coupon.desconto_percentual}% OFF</Text>
+                {/* Conteúdo overlapping */}
+                <View style={{
+                    backgroundColor: palette.bg,
+                    borderTopLeftRadius: 28, borderTopRightRadius: 28,
+                    marginTop: -28, paddingTop: 20, paddingBottom: 20,
+                }}>
+                    {/* Endereço */}
+                    {store.endereco ? (
+                        <View style={{ paddingHorizontal: 20, paddingBottom: 16 }}>
+                            <Card pad={14}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                                    <View style={{
+                                        width: 36, height: 36, borderRadius: 10,
+                                        backgroundColor: dark ? `${accent}26` : `${accent}15`,
+                                        alignItems: 'center', justifyContent: 'center',
+                                    }}>
+                                        <Ic.Pin size={18} color={accent} />
                                     </View>
-                                    <View style={s.availabilityBadge}>
-                                        <Text style={s.availabilityText}>
-                                            Válido até {new Date(coupon.data_validade).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
+                                    <View style={{ flex: 1, minWidth: 0 }}>
+                                        <Text style={{ fontSize: 12, color: palette.inkMuted, fontFamily: fonts.ui }}>Endereço</Text>
+                                        <Text style={{ fontSize: 13, fontFamily: fonts.uiSemiBold, color: palette.ink }} numberOfLines={2}>
+                                            {store.endereco}
                                         </Text>
                                     </View>
+                                    <Pressable style={({ pressed }) => ({
+                                        flexDirection: 'row', alignItems: 'center', gap: 4,
+                                        paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999,
+                                        backgroundColor: tokens.ink, opacity: pressed ? 0.85 : 1,
+                                    })}>
+                                        <Text style={{ color: tokens.cream, fontFamily: fonts.uiSemiBold, fontSize: 12 }}>Rota</Text>
+                                        <Chevron size={12} color={tokens.cream} />
+                                    </Pressable>
                                 </View>
-                                <Text style={s.couponTitle}>{coupon.titulo}</Text>
-                                {coupon.descricao_regras && (
-                                    <Text style={s.couponRules}>{coupon.descricao_regras}</Text>
-                                )}
-                                <TouchableOpacity
-                                    style={s.redeemBtn}
-                                    activeOpacity={0.8}
-                                    onPress={() => handleRedeemCoupon(coupon.id)}
-                                >
-                                    <LinearGradient colors={['#0d9488', '#0f766e']} style={s.redeemGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
-                                        <Text style={s.redeemBtnText}>Resgatar Cupom</Text>
-                                        <FontAwesome name="check-circle" size={18} color="#fff" />
-                                    </LinearGradient>
-                                </TouchableOpacity>
+                            </Card>
+                        </View>
+                    ) : null}
+
+                    {/* Cupons */}
+                    <View style={{ paddingHorizontal: 20 }}>
+                        <Text style={{
+                            fontFamily: fonts.display, fontSize: 22,
+                            color: palette.ink, letterSpacing: -0.5, marginBottom: 14,
+                        }}>
+                            Cupons ativos <Text style={{ color: palette.inkMuted, fontSize: 14 }}>({coupons.length})</Text>
+                        </Text>
+                        {coupons.length === 0 ? (
+                            <View style={{
+                                alignItems: 'center', padding: 40, borderRadius: 18,
+                                borderWidth: 1, borderColor: palette.line,
+                                backgroundColor: palette.card,
+                            }}>
+                                <Text style={{ color: palette.inkMuted, fontFamily: fonts.uiMedium, textAlign: 'center' }}>
+                                    Esta loja não possui cupons ativos no momento.
+                                </Text>
                             </View>
-                        ))
-                    )}
+                        ) : (
+                            <View style={{ gap: 12 }}>
+                                {coupons.map(c => (
+                                    <CouponTicket
+                                        key={c.id}
+                                        coupon={{
+                                            id: c.id,
+                                            title: c.titulo,
+                                            desc: c.descricao_regras,
+                                            off: `${c.desconto_percentual}% OFF`,
+                                            code: c.id.slice(0, 8).toUpperCase(),
+                                            until: new Date(c.data_validade).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }),
+                                        }}
+                                        onPress={() => handleRedeem(c.id)}
+                                    />
+                                ))}
+                            </View>
+                        )}
+                    </View>
                 </View>
             </ScrollView>
         </View>
     );
 }
-
-const s = StyleSheet.create({
-    centerBox: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#f8fafc',
-    },
-    container: {
-        flex: 1,
-        backgroundColor: '#f8fafc',
-    },
-    bannerContainer: {
-        width: '100%',
-        height: 380,
-        position: 'relative',
-        alignItems: 'center',
-    },
-    bannerBgImage: {
-        ...StyleSheet.absoluteFillObject,
-        opacity: 0.9,
-    },
-    bannerOverlay: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: 'rgba(15, 23, 42, 0.75)', // dark overlay
-    },
-    headerTopRow: {
-        width: '100%',
-        paddingHorizontal: 20,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        position: 'absolute',
-        top: 0,
-        zIndex: 10,
-    },
-    backBtn: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        backgroundColor: 'rgba(255,255,255,0.2)',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    favBtn: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        backgroundColor: 'rgba(0,0,0,0.3)',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    storeIdentityBox: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        width: '100%',
-        marginTop: 40,
-    },
-    avatarWrap: {
-        width: 110,
-        height: 110,
-        borderRadius: 55,
-        backgroundColor: '#ffffff',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 16,
-        elevation: 10,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.3,
-        shadowRadius: 10,
-        borderWidth: 4,
-        borderColor: '#5eead4',
-        overflow: 'hidden',
-    },
-    avatarImage: {
-        width: '100%',
-        height: '100%',
-    },
-    avatarLetter: {
-        fontSize: 48,
-        fontWeight: '900',
-        color: '#94a3b8',
-    },
-    storeTitle: {
-        color: '#ffffff',
-        fontSize: 32,
-        fontWeight: '900',
-        textAlign: 'center',
-        letterSpacing: -0.5,
-    },
-    storeCategory: {
-        color: '#99f6e4',
-        fontSize: 16,
-        fontWeight: '700',
-        marginTop: 6,
-        textTransform: 'uppercase',
-        letterSpacing: 1,
-    },
-    locationRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginTop: 12,
-        backgroundColor: 'rgba(255,255,255,0.15)',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
-        borderRadius: 20,
-    },
-    locationText: {
-        color: '#f8fafc',
-        marginLeft: 8,
-        fontWeight: '600',
-        fontSize: 14,
-    },
-    offersSection: {
-        flex: 1,
-        backgroundColor: '#f8fafc',
-        borderTopLeftRadius: 32,
-        borderTopRightRadius: 32,
-        marginTop: -30,
-        paddingHorizontal: 20,
-        paddingTop: 32,
-        paddingBottom: 60,
-    },
-    sectionTitle: {
-        fontSize: 22,
-        fontWeight: '800',
-        color: '#1e293b',
-        marginBottom: 20,
-    },
-    emptyBox: {
-        alignItems: 'center',
-        padding: 40,
-        backgroundColor: '#ffffff',
-        borderRadius: 24,
-        borderWidth: 1,
-        borderStyle: 'dashed',
-        borderColor: '#cbd5e1',
-    },
-    emptyText: {
-        marginTop: 12,
-        color: '#94a3b8',
-        textAlign: 'center',
-        fontWeight: '600',
-        fontSize: 15,
-    },
-    couponCard: {
-        backgroundColor: '#ffffff',
-        borderRadius: 24,
-        padding: 24,
-        marginBottom: 16,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.06,
-        shadowRadius: 16,
-        elevation: 6,
-        borderWidth: 1,
-        borderColor: '#f1f5f9',
-    },
-    couponHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 16,
-    },
-    discountBadge: {
-        backgroundColor: '#fef2f2',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 12,
-    },
-    discountText: {
-        color: '#ef4444',
-        fontWeight: '900',
-        fontSize: 15,
-    },
-    availabilityBadge: {
-        backgroundColor: '#f0fdfa',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 12,
-    },
-    availabilityText: {
-        color: '#0d9488',
-        fontWeight: '700',
-        fontSize: 13,
-    },
-    couponTitle: {
-        fontSize: 20,
-        fontWeight: '800',
-        color: '#1e293b',
-        marginBottom: 8,
-    },
-    couponRules: {
-        fontSize: 14,
-        color: '#64748b',
-        lineHeight: 20,
-        marginBottom: 20,
-    },
-    redeemBtn: {
-        borderRadius: 16,
-        overflow: 'hidden',
-    },
-    redeemGradient: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 16,
-    },
-    redeemBtnText: {
-        color: '#ffffff',
-        fontWeight: '800',
-        fontSize: 16,
-        marginRight: 10,
-    },
-});
