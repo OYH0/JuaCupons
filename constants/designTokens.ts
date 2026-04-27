@@ -55,7 +55,7 @@ export const ACCENTS = [
     { id: 'blue', label: 'Azul', value: TOKENS.blue },
 ] as const;
 
-export const DEFAULT_ACCENT = TOKENS.purple;
+export const DEFAULT_ACCENT = TOKENS.amber;
 
 export type ThemeTokens = typeof TOKENS;
 export type ThemeFonts = typeof FONTS;

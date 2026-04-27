@@ -123,9 +123,9 @@ export default function ProfileScreen() {
 
                         <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
                             {[
+                                { v: redeemedCount * 35, l: 'Jua Points' },
                                 { v: `R$ ${totalSaved.toFixed(0)}`, l: 'Economizado' },
                                 { v: redeemedCount, l: 'Cupons usados' },
-                                { v: favoritesCount, l: 'Favoritas' },
                             ].map((stat, i) => (
                                 <View key={i} style={{
                                     flex: 1, padding: 10, borderRadius: 12,
@@ -161,24 +161,20 @@ export default function ProfileScreen() {
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}>
                         {[
                             {
+                                Icon: Ic.Droplet, label: '7 dias', sub: 'Sequência',
+                                bg: tokens.purple, earned: !!session, fill: true,
+                            },
+                            {
+                                Icon: Ic.Sparkle, label: 'Explorador', sub: '5 lojas',
+                                bg: tokens.emerald, earned: favoritesCount >= 5,
+                            },
+                            {
                                 Icon: Ic.Star, label: 'Primeiro', sub: 'Cupom usado',
                                 bg: tokens.amber, earned: redeemedCount >= 1, fill: true,
                             },
                             {
-                                Icon: Ic.Heart, label: 'Explorador', sub: '5 favoritas',
-                                bg: tokens.rose, earned: favoritesCount >= 5, fill: true,
-                            },
-                            {
-                                Icon: Ic.Tag, label: 'Caçador', sub: '10 cupons',
-                                bg: tokens.emerald, earned: redeemedCount >= 10, fill: true,
-                            },
-                            {
-                                Icon: Ic.Sparkle, label: 'Veterano', sub: '30 cupons',
-                                bg: tokens.purple, earned: redeemedCount >= 30,
-                            },
-                            {
-                                Icon: Ic.Gift, label: 'Lenda', sub: '100 cupons',
-                                bg: tokens.blue, earned: redeemedCount >= 100, fill: true,
+                                Icon: Ic.Gift, label: 'Gourmet', sub: '10 food',
+                                bg: tokens.rose, earned: false, fill: true,
                             },
                         ].map((a, i) => (
                             <View key={i} style={{ width: 92, alignItems: 'center' }}>
@@ -209,7 +205,7 @@ export default function ProfileScreen() {
                         {([
                             !session && {
                                 Icon: Ic.User, label: 'Entrar ou criar conta', sub: 'Acesse cupons, favoritos e mais',
-                                badge: 'GRÁTIS',
+                                badge: 'GRÁTIS', badgeColor: tokens.rose,
                                 onPress: () => router.push('/login' as any),
                             },
                             session && {
@@ -217,6 +213,7 @@ export default function ProfileScreen() {
                                 label: hasActiveSubscription ? 'Minha assinatura' : 'Assinar JuaCupons',
                                 sub: hasActiveSubscription ? 'Premium ativo' : 'Acesse cupons exclusivos',
                                 badge: hasActiveSubscription ? null : 'NOVO',
+                                badgeColor: tokens.rose,
                                 onPress: () => router.push('/assinatura' as any),
                             },
                             session && {
@@ -224,7 +221,8 @@ export default function ProfileScreen() {
                                 onPress: handleEditProfile,
                             },
                             {
-                                Icon: Ic.Bell, label: 'Notificações', sub: 'Cupons expirando, novidades',
+                                Icon: Ic.Bell, label: 'Notificações', sub: '3 não lidas',
+                                badge: '3', badgeColor: tokens.purple,
                                 onPress: () => router.push('/notificacoes' as any),
                             },
                             {
@@ -232,7 +230,7 @@ export default function ProfileScreen() {
                                 onPress: () => router.push('/(tabs)/wallet' as any),
                             },
                             {
-                                Icon: Ic.Heart, label: 'Lojas favoritas', sub: 'Suas preferidas',
+                                Icon: Ic.Heart, label: 'Lojas favoritas', sub: `${favoritesCount} ${favoritesCount === 1 ? 'loja' : 'lojas'}`,
                                 onPress: () => router.push({ pathname: '/(tabs)/lojas', params: { filter: 'Favoritas' } } as any),
                             },
                             {
@@ -247,45 +245,48 @@ export default function ProfileScreen() {
                                 Icon: Ic.Logout, label: 'Sair', sub: '', danger: true,
                                 onPress: handleLogout,
                             },
-                        ].filter(Boolean) as Array<{ Icon: any; label: string; sub: string; badge?: string | null; onPress?: () => void; danger?: boolean }>).map((row, i, arr) => (
-                            <Pressable
-                                key={i} onPress={row.onPress}
-                                style={({ pressed }) => ({
-                                    width: '100%',
-                                    flexDirection: 'row', alignItems: 'center',
-                                    paddingHorizontal: 16, paddingVertical: 14,
-                                    borderBottomWidth: i < arr.length - 1 ? 1 : 0,
-                                    borderBottomColor: palette.line,
-                                    opacity: pressed ? 0.7 : 1,
-                                })}
-                            >
-                                <View style={{
-                                    width: 36, height: 36, borderRadius: 10, marginRight: 14,
-                                    backgroundColor: row.danger
-                                        ? tokens.rose + '15'
-                                        : (dark ? 'rgba(255,255,255,0.06)' : accent + '15'),
-                                    alignItems: 'center', justifyContent: 'center',
-                                }}>
-                                    <row.Icon size={18} color={row.danger ? tokens.rose : accent} />
-                                </View>
-                                <View style={{ flex: 1, minWidth: 0 }}>
-                                    <Text style={{
-                                        fontSize: 14, fontFamily: fonts.uiSemiBold,
-                                        color: row.danger ? tokens.rose : palette.ink,
-                                    }}>{row.label}</Text>
-                                    {row.sub ? (
-                                        <Text style={{ fontSize: 11, color: palette.inkMuted, marginTop: 1, fontFamily: fonts.ui }} numberOfLines={1}>{row.sub}</Text>
-                                    ) : null}
-                                </View>
-                                {row.badge ? (
+                        ].filter(Boolean) as Array<{ Icon: any; label: string; sub: string; badge?: string | null; badgeColor?: string; onPress?: () => void; danger?: boolean }>).map((row, i, arr) => (
+                            <Pressable key={i} onPress={row.onPress}>
+                                {({ pressed }) => (
                                     <View style={{
-                                        paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999,
-                                        backgroundColor: tokens.rose, marginLeft: 8,
+                                        flexDirection: 'row',
+                                        alignItems: 'center',
+                                        paddingHorizontal: 16,
+                                        paddingVertical: 14,
+                                        borderBottomWidth: i < arr.length - 1 ? 1 : 0,
+                                        borderBottomColor: palette.line,
+                                        opacity: pressed ? 0.7 : 1,
                                     }}>
-                                        <Text style={{ color: '#fff', fontSize: 10, fontFamily: fonts.uiBold }}>{row.badge}</Text>
+                                        <View style={{
+                                            width: 36, height: 36, borderRadius: 10, marginRight: 14,
+                                            backgroundColor: row.danger
+                                                ? tokens.rose + '15'
+                                                : (dark ? 'rgba(255,255,255,0.06)' : accent + '15'),
+                                            alignItems: 'center', justifyContent: 'center',
+                                        }}>
+                                            <row.Icon size={18} color={row.danger ? tokens.rose : accent} />
+                                        </View>
+                                        <View style={{ flex: 1, minWidth: 0 }}>
+                                            <Text style={{
+                                                fontSize: 14, fontFamily: fonts.uiSemiBold,
+                                                color: row.danger ? tokens.rose : palette.ink,
+                                            }}>{row.label}</Text>
+                                            {row.sub ? (
+                                                <Text style={{ fontSize: 11, color: palette.inkMuted, marginTop: 1, fontFamily: fonts.ui }} numberOfLines={1}>{row.sub}</Text>
+                                            ) : null}
+                                        </View>
+                                        {row.badge ? (
+                                            <View style={{
+                                                alignSelf: 'center',
+                                                paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999,
+                                                backgroundColor: row.badgeColor ?? tokens.rose, marginLeft: 8,
+                                            }}>
+                                                <Text style={{ color: '#fff', fontSize: 10, fontFamily: fonts.uiBold }}>{row.badge}</Text>
+                                            </View>
+                                        ) : null}
+                                        {!row.danger ? <Chevron size={14} color={palette.inkMuted} /> : null}
                                     </View>
-                                ) : null}
-                                {!row.danger ? <Chevron size={14} color={palette.inkMuted} /> : null}
+                                )}
                             </Pressable>
                         ))}
                     </Card>

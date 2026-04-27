@@ -100,6 +100,7 @@ export const Ic = {
         <Path d="M8 11l8-4M8 13l8 4" />
     </G>),
     Flame: make(<Path d="M12 2s5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 1-3s-1-3 1-5c1 2 3 0 3-2z" />, true),
+    Droplet: make(<Path d="M12 2.5C12 2.5 5 10 5 14.5a7 7 0 0 0 14 0C19 10 12 2.5 12 2.5z" />, true),
     Sparkle: make(<Path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5zM19 14l1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2z" />),
     Tag: make(<G>
         <Path d="M20 12l-8 8-9-9V3h8l9 9z" />
