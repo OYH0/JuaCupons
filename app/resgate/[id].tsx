@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-    ActivityIndicator, Alert, Pressable, ScrollView, StatusBar, Text, View,
+    ActivityIndicator, Pressable, ScrollView, StatusBar, Text, View,
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { redeemCoupon } from '@/lib/redeemCoupon';
 import { useDesignTheme } from '@/contexts/ThemeContext';
-import { Card, CouponTicket, StoreLogo, Ic, Chevron } from '@/components/design';
+import { Card, CouponTicket, StoreLogo, Ic, Chevron, useDialog } from '@/components/design';
 
 interface Coupon {
     id: string;
@@ -41,6 +41,7 @@ export default function RedeemScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
 
     const [coupon, setCoupon] = useState<Coupon | null>(null);
     const [qrValue, setQrValue] = useState<string | null>(null);
@@ -60,7 +61,7 @@ export default function RedeemScreen() {
                 if (error) throw error;
                 setCoupon(data as unknown as Coupon);
             } catch (err: any) {
-                Alert.alert('Erro', err?.message || 'Cupom não encontrado.');
+                dialog.show('Erro', err?.message || 'Cupom não encontrado.');
                 router.back();
             } finally {
                 setLoading(false);

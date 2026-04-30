@@ -1,13 +1,13 @@
 import React, { useState, useCallback } from 'react';
 import {
-    View, Text, Pressable, ActivityIndicator, ScrollView, RefreshControl, Image, Alert,
+    View, Text, Pressable, ActivityIndicator, ScrollView, RefreshControl, Image,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import { useDesignTheme } from '@/contexts/ThemeContext';
-import { Card, Ic } from '@/components/design';
+import { Card, Ic, useDialog } from '@/components/design';
 
 interface Store {
     id: string;
@@ -46,6 +46,7 @@ export default function LojistaDashboard() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
 
     const [store, setStore] = useState<Store | null>(null);
     const [activeCoupons, setActiveCoupons] = useState<Coupon[]>([]);
@@ -119,13 +120,13 @@ export default function LojistaDashboard() {
     }, [loadDashboardData]);
 
     const handleDeleteCoupon = useCallback((coupon: Coupon) => {
-        Alert.alert('Excluir cupom', `Tem certeza que deseja excluir "${coupon.titulo}"?`, [
+        dialog.show('Excluir cupom', `Tem certeza que deseja excluir "${coupon.titulo}"?`, [
             { text: 'Cancelar', style: 'cancel' },
             {
                 text: 'Excluir', style: 'destructive',
                 onPress: async () => {
                     const { error } = await supabase.from('coupons').delete().eq('id', coupon.id);
-                    if (error) Alert.alert('Erro', error.message);
+                    if (error) dialog.show('Erro', error.message);
                     else setActiveCoupons(prev => prev.filter(c => c.id !== coupon.id));
                 },
             },

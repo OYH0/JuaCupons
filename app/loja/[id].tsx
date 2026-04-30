@@ -2,12 +2,12 @@ import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
-    ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, View,
+    ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import Svg, { Defs, Pattern, Path as SvgPath, Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDesignTheme } from '@/contexts/ThemeContext';
-import { Card, StoreLogo, CouponTicket, Ic, Chevron } from '@/components/design';
+import { Card, StoreLogo, CouponTicket, Ic, Chevron, useDialog } from '@/components/design';
 
 interface StoreDetails {
     id: string;
@@ -44,6 +44,7 @@ export default function LojaScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
 
     const [store, setStore] = useState<StoreDetails | null>(null);
     const [coupons, setCoupons] = useState<CouponOffer[]>([]);
@@ -90,7 +91,7 @@ export default function LojaScreen() {
         try {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session) {
-                Alert.alert('Faça Login', 'Você precisa estar logado para favoritar.');
+                dialog.show('Faça Login', 'Você precisa estar logado para favoritar.');
                 return;
             }
             if (isFavorite) {

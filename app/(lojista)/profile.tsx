@@ -2,7 +2,7 @@ import { supabase, resolveStorageUrl } from '@/lib/supabase';
 import { useRouter, useFocusEffect } from 'expo-router';
 import React, { useCallback } from 'react';
 import {
-    ActivityIndicator, Alert, Image, Pressable, ScrollView, Text, View,
+    ActivityIndicator, Image, Pressable, ScrollView, Text, View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfile } from '@/hooks/use-profile';
 import { useLojistaStore } from '@/hooks/use-lojista-store';
 import { useDesignTheme } from '@/contexts/ThemeContext';
-import { Card, Ic, Chevron } from '@/components/design';
+import { Card, Ic, Chevron, useDialog } from '@/components/design';
 
 function initialsOf(name: string | null | undefined): string {
     if (!name) return 'JC';
@@ -26,6 +26,7 @@ export default function LojistaProfileScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
 
     useFocusEffect(useCallback(() => { reloadStore(); }, [reloadStore]));
 
@@ -35,7 +36,7 @@ export default function LojistaProfileScreen() {
     };
 
     const handleLogout = () => {
-        Alert.alert('Sair da Conta', 'Tem certeza que deseja sair?', [
+        dialog.show('Sair da Conta', 'Tem certeza que deseja sair?', [
             { text: 'Cancelar', style: 'cancel' },
             { text: 'Sair', style: 'destructive', onPress: () => supabase.auth.signOut() },
         ]);
@@ -213,11 +214,11 @@ export default function LojistaProfileScreen() {
                             { Icon: Ic.Settings, label: 'Tema e aparência', sub: 'Cores e modo claro/escuro', onPress: () => router.push('/tema' as any) },
                             {
                                 Icon: Ic.Help, label: 'Ajuda e suporte', sub: 'FAQ, contato direto',
-                                onPress: () => Alert.alert('Ajuda', '📧 lojistas@juacupons.com\n📱 (88) 99999-0000'),
+                                onPress: () => dialog.show('Ajuda', '📧 lojistas@juacupons.com\n📱 (88) 99999-0000'),
                             },
                             {
                                 Icon: Ic.Shield, label: 'Privacidade e segurança', sub: 'Senha, 2FA',
-                                onPress: () => Alert.alert('Privacidade', 'Consulte juacupons.com/privacidade'),
+                                onPress: () => dialog.show('Privacidade', 'Consulte juacupons.com/privacidade'),
                             },
                             session && {
                                 Icon: Ic.Logout, label: 'Sair', sub: '', danger: true, onPress: handleLogout,

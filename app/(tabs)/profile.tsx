@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-    View, Text, Pressable, ActivityIndicator, ScrollView, Alert,
+    View, Text, Pressable, ActivityIndicator, ScrollView,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { supabase } from '@/lib/supabase';
@@ -10,7 +10,7 @@ import { useProfile } from '@/hooks/use-profile';
 import { useSubscription } from '@/hooks/use-subscription';
 import { useUserStats } from '@/hooks/use-user-stats';
 import { useDesignTheme } from '@/contexts/ThemeContext';
-import { Card, Ic, Chevron } from '@/components/design';
+import { Card, Ic, Chevron, useDialog } from '@/components/design';
 import { LinearGradient } from 'expo-linear-gradient';
 
 function initialsOf(name: string | null | undefined): string {
@@ -26,6 +26,7 @@ export default function ProfileScreen() {
     const insets = useSafeAreaInsets();
     const { tokens, dark, accent, palette, fonts } = useDesignTheme();
     const { totalSaved, redeemedCount, favoritesCount, tier } = useUserStats(session?.user?.id);
+    const dialog = useDialog();
 
     const handleEditProfile = () => {
         if (!session) router.push('/login' as any);
@@ -33,7 +34,7 @@ export default function ProfileScreen() {
     };
 
     const handleLogout = () => {
-        Alert.alert('Sair da conta', 'Tem certeza que deseja sair?', [
+        dialog.show('Sair da conta', 'Tem certeza que deseja sair?', [
             { text: 'Cancelar', style: 'cancel' },
             { text: 'Sair', style: 'destructive', onPress: () => supabase.auth.signOut() },
         ]);
@@ -235,7 +236,7 @@ export default function ProfileScreen() {
                             },
                             {
                                 Icon: Ic.Help, label: 'Ajuda e suporte', sub: 'Central, FAQ, contato',
-                                onPress: () => Alert.alert('Ajuda & Suporte', '📧 suporte@juacupons.com\n📱 (88) 99999-0000\n\nSeg-Sex, 8h-18h'),
+                                onPress: () => dialog.show('Ajuda & Suporte', '📧 suporte@juacupons.com\n📱 (88) 99999-0000\n\nSeg-Sex, 8h-18h'),
                             },
                             {
                                 Icon: Ic.Settings, label: 'Tema e aparência', sub: 'Cores e modo claro/escuro',
@@ -246,47 +247,43 @@ export default function ProfileScreen() {
                                 onPress: handleLogout,
                             },
                         ].filter(Boolean) as Array<{ Icon: any; label: string; sub: string; badge?: string | null; badgeColor?: string; onPress?: () => void; danger?: boolean }>).map((row, i, arr) => (
-                            <Pressable key={i} onPress={row.onPress}>
-                                {({ pressed }) => (
+                            <Pressable
+                                key={i} onPress={row.onPress}
+                                style={({ pressed }) => ({
+                                    flexDirection: 'row', alignItems: 'center',
+                                    paddingHorizontal: 16, paddingVertical: 14,
+                                    borderBottomWidth: i < arr.length - 1 ? 1 : 0,
+                                    borderBottomColor: palette.line,
+                                    opacity: pressed ? 0.7 : 1,
+                                })}
+                            >
+                                <View style={{
+                                    width: 36, height: 36, borderRadius: 10, marginRight: 14,
+                                    backgroundColor: row.danger
+                                        ? tokens.rose + '15'
+                                        : (dark ? 'rgba(255,255,255,0.06)' : accent + '15'),
+                                    alignItems: 'center', justifyContent: 'center',
+                                }}>
+                                    <row.Icon size={18} color={row.danger ? tokens.rose : accent} />
+                                </View>
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                    <Text style={{
+                                        fontSize: 14, fontFamily: fonts.uiSemiBold,
+                                        color: row.danger ? tokens.rose : palette.ink,
+                                    }}>{row.label}</Text>
+                                    {row.sub ? (
+                                        <Text style={{ fontSize: 11, color: palette.inkMuted, marginTop: 1, fontFamily: fonts.ui }} numberOfLines={1}>{row.sub}</Text>
+                                    ) : null}
+                                </View>
+                                {row.badge ? (
                                     <View style={{
-                                        flexDirection: 'row',
-                                        alignItems: 'center',
-                                        paddingHorizontal: 16,
-                                        paddingVertical: 14,
-                                        borderBottomWidth: i < arr.length - 1 ? 1 : 0,
-                                        borderBottomColor: palette.line,
-                                        opacity: pressed ? 0.7 : 1,
+                                        paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999,
+                                        backgroundColor: row.badgeColor ?? tokens.rose, marginLeft: 8,
                                     }}>
-                                        <View style={{
-                                            width: 36, height: 36, borderRadius: 10, marginRight: 14,
-                                            backgroundColor: row.danger
-                                                ? tokens.rose + '15'
-                                                : (dark ? 'rgba(255,255,255,0.06)' : accent + '15'),
-                                            alignItems: 'center', justifyContent: 'center',
-                                        }}>
-                                            <row.Icon size={18} color={row.danger ? tokens.rose : accent} />
-                                        </View>
-                                        <View style={{ flex: 1, minWidth: 0 }}>
-                                            <Text style={{
-                                                fontSize: 14, fontFamily: fonts.uiSemiBold,
-                                                color: row.danger ? tokens.rose : palette.ink,
-                                            }}>{row.label}</Text>
-                                            {row.sub ? (
-                                                <Text style={{ fontSize: 11, color: palette.inkMuted, marginTop: 1, fontFamily: fonts.ui }} numberOfLines={1}>{row.sub}</Text>
-                                            ) : null}
-                                        </View>
-                                        {row.badge ? (
-                                            <View style={{
-                                                alignSelf: 'center',
-                                                paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999,
-                                                backgroundColor: row.badgeColor ?? tokens.rose, marginLeft: 8,
-                                            }}>
-                                                <Text style={{ color: '#fff', fontSize: 10, fontFamily: fonts.uiBold }}>{row.badge}</Text>
-                                            </View>
-                                        ) : null}
-                                        {!row.danger ? <Chevron size={14} color={palette.inkMuted} /> : null}
+                                        <Text style={{ color: '#fff', fontSize: 10, fontFamily: fonts.uiBold }}>{row.badge}</Text>
                                     </View>
-                                )}
+                                ) : null}
+                                {!row.danger ? <Chevron size={14} color={palette.inkMuted} /> : null}
                             </Pressable>
                         ))}
                     </Card>

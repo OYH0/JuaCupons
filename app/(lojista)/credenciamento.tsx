@@ -1,20 +1,27 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, Alert, StyleSheet, Image } from 'react-native';
+import {
+    View, Text, Pressable, ActivityIndicator, Image, ScrollView,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { supabase, resolveStorageUrl } from '@/lib/supabase';
-import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { uploadImage } from '@/lib/imageUpload';
 import { formatCNPJ } from '@/lib/formatters';
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Ic, Chevron, useDialog } from '@/components/design';
 
 export default function CredenciamentoScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
+
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [storeData, setStoreData] = useState<any>(null);
-
     const [documentoUri, setDocumentoUri] = useState<string | null>(null);
 
     useEffect(() => {
@@ -40,11 +47,11 @@ export default function CredenciamentoScreen() {
             if (store) {
                 setStoreData(store);
             } else {
-                Alert.alert('Aviso', 'Loja não encontrada. Crie sua loja primeiro.');
+                dialog.show('Aviso', 'Loja não encontrada. Crie sua loja primeiro.');
                 router.back();
             }
         } catch (err: any) {
-            Alert.alert('Erro', err.message);
+            dialog.show('Erro', err.message);
         } finally {
             setLoading(false);
         }
@@ -53,14 +60,14 @@ export default function CredenciamentoScreen() {
     const pickDocumento = async () => {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== 'granted') {
-            Alert.alert('Aviso', 'Precisamos de acesso à galeria para selecionar uma imagem.');
+            dialog.show('Aviso', 'Precisamos de acesso à galeria para selecionar uma imagem.');
             return;
         }
 
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['images'],
             allowsEditing: true,
-            aspect: [4, 3], // Document typically rectangular
+            aspect: [4, 3],
             quality: 0.8,
         });
 
@@ -73,7 +80,7 @@ export default function CredenciamentoScreen() {
         if (!storeData?.id) return;
 
         if (!documentoUri && !storeData.documento_url) {
-            Alert.alert('Atenção', 'É obrigatório enviar uma foto do documento (RG ou CNH) com o seu rosto.');
+            dialog.show('Atenção', 'É obrigatório enviar uma foto do documento (RG ou CNH) com o seu rosto.');
             return;
         }
 
@@ -95,17 +102,18 @@ export default function CredenciamentoScreen() {
 
             const { error } = await supabase.from('stores').update({
                 documento_url: uploadedDocUrl,
-                status_verificacao: 'em_analise'
+                status_verificacao: 'em_analise',
             }).eq('id', storeData.id);
 
             if (error) throw error;
 
-            Alert.alert('Sucesso', 'Sua documentação foi enviada e está Em Análise! Aguarde a aprovação interna para criar cupons.', [
-                { text: 'OK', onPress: () => router.back() }
-            ]);
-            
+            dialog.show(
+                'Sucesso',
+                'Sua documentação foi enviada e está em análise! Aguarde a aprovação interna para criar cupons.',
+                [{ text: 'OK', onPress: () => router.back() }]
+            );
         } catch (error: any) {
-            Alert.alert('Erro ao enviar', error.message);
+            dialog.show('Erro ao enviar', error.message);
         } finally {
             setSaving(false);
         }
@@ -113,163 +121,214 @@ export default function CredenciamentoScreen() {
 
     if (loading) {
         return (
-            <View style={{ flex: 1, justifyContent: 'center', backgroundColor: '#f8fafc' }}>
-                <ActivityIndicator size="large" color="#0d9488" />
+            <View style={{ flex: 1, justifyContent: 'center', backgroundColor: palette.bg }}>
+                <ActivityIndicator size="large" color={accent} />
             </View>
         );
     }
 
     const { status_verificacao, documento_url } = storeData || {};
-
     const isAprovado = status_verificacao === 'aprovada';
     const isEmAnalise = status_verificacao === 'em_analise';
     const isRejeitada = status_verificacao === 'rejeitada';
-
     const canSubmit = !isAprovado && !isEmAnalise;
 
+    const labelStyle = {
+        color: accent, fontSize: 11, fontFamily: fonts.uiBold,
+        letterSpacing: 0.4, marginBottom: 8, textTransform: 'uppercase' as const,
+    };
+
     return (
-        <AnimatedHeaderLayout
-            title="Credenciamento"
-            showHeader
-            footer={canSubmit ? (
-                <TouchableOpacity
-                    style={[s.saveBtn, saving && { opacity: 0.7 }]}
-                    onPress={handleSave}
-                    disabled={saving}
-                >
-                    <LinearGradient colors={['#0d9488', '#0f766e'] as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.saveGradient}>
-                        {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Enviar para Análise</Text>}
-                    </LinearGradient>
-                </TouchableOpacity>
-            ) : null}
-        >
-            <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
-                <View style={s.card}>
-                    <Text style={s.title}>Verificação da Loja</Text>
-                    <Text style={s.subtitle}>
-                        Para garantir a segurança da plataforma, precisamos validar alguns dados antes de liberar a criação de cupons.
-                    </Text>
+        <View style={{ flex: 1, backgroundColor: palette.bg }}>
+            <StatusBar style={dark ? 'light' : 'dark'} />
 
-                    {isAprovado ? (
-                        <View style={s.statusBoxWarning}>
-                            <FontAwesome name="check-circle" size={24} color="#10b981" />
-                            <Text style={[s.statusBoxText, { color: '#047857' }]}>Tudo certo! Sua loja foi aprovada pelo nosso time!</Text>
-                        </View>
-                    ) : isEmAnalise ? (
-                        <View style={s.statusBoxPending}>
-                            <FontAwesome name="clock-o" size={24} color="#f59e0b" />
-                            <Text style={[s.statusBoxText, { color: '#b45309' }]}>Sua documentação está em análise. Fique de olho, em breve você terá uma resposta.</Text>
-                        </View>
-                    ) : (
-                        <>
-                            {isRejeitada && (
-                                <View style={s.statusBoxError}>
-                                    <FontAwesome name="times-circle" size={24} color="#ef4444" />
-                                    <Text style={[s.statusBoxText, { color: '#b91c1c' }]}>Seu último envio foi rejeitado. Por favor, envie documentos mais nítidos ou corrija os dados abaixo.</Text>
-                                </View>
-                            )}
-
-                            {storeData?.cnpj ? (
-                                <>
-                                    <Text style={s.label}>1. Informação Oficial (CNPJ)</Text>
-                                    <View style={s.readonlyBox}>
-                                        <FontAwesome name="building" size={16} color="#0d9488" />
-                                        <Text style={s.readonlyText}>{formatCNPJ(storeData.cnpj)}</Text>
-                                    </View>
-                                </>
-                            ) : null}
-
-                            <Text style={s.label}>{storeData?.cnpj ? '2' : '1'}. Foto do Rosto + CNH/RG *</Text>
-                            <Text style={{ fontSize: 13, color: '#6b7280', marginBottom: 12 }}>
-                                Pegue seu documento oficial, segure ao lado do seu rosto e tire uma foto nítida. 
-                                Nós os usamos apenas para validação legal.
-                            </Text>
-
-                            <TouchableOpacity style={s.uploadBox} onPress={pickDocumento}>
-                                {documentoUri || documento_url ? (
-                                    <Image source={{ uri: documentoUri || resolveStorageUrl(documento_url) }} style={s.uploadedImage} />
-                                ) : (
-                                    <>
-                                        <FontAwesome name="camera" size={32} color="#0d9488" />
-                                        <Text style={s.uploadText}>Tirar ou Anexar Foto</Text>
-                                    </>
-                                )}
-                            </TouchableOpacity>
-
-                        </>
-                    )}
-
+            <View style={{
+                paddingTop: insets.top, backgroundColor: palette.bg,
+                borderBottomWidth: 1, borderBottomColor: palette.line + '33',
+            }}>
+                <View style={{
+                    flexDirection: 'row', alignItems: 'center',
+                    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16, gap: 12,
+                }}>
+                    <Pressable
+                        onPress={() => router.back()}
+                        style={({ pressed }) => ({
+                            width: 40, height: 40, borderRadius: 12,
+                            backgroundColor: palette.card,
+                            borderWidth: 1, borderColor: palette.line,
+                            alignItems: 'center', justifyContent: 'center',
+                            opacity: pressed ? 0.7 : 1,
+                        })}
+                    >
+                        <Chevron size={18} color={palette.ink} dir="left" />
+                    </Pressable>
+                    <Text style={{
+                        fontFamily: fonts.display, fontSize: 24, color: palette.ink,
+                        letterSpacing: -0.6, flex: 1,
+                    }}>Credenciamento</Text>
                 </View>
             </View>
-        </AnimatedHeaderLayout>
+
+            <ScrollView
+                contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 120 }}
+                keyboardShouldPersistTaps="handled"
+            >
+                <Text style={{
+                    fontFamily: fonts.display, fontSize: 22, color: palette.ink,
+                    letterSpacing: -0.4, marginBottom: 8,
+                }}>Verificação da loja</Text>
+                <Text style={{
+                    fontSize: 13, color: palette.inkMuted, marginBottom: 24,
+                    lineHeight: 20, fontFamily: fonts.ui,
+                }}>
+                    Para garantir a segurança da plataforma, precisamos validar alguns dados antes de liberar a criação de cupons.
+                </Text>
+
+                {isAprovado ? (
+                    <StatusBox
+                        kind="success"
+                        Icon={Ic.Check}
+                        text="Tudo certo! Sua loja foi aprovada pelo nosso time."
+                    />
+                ) : isEmAnalise ? (
+                    <StatusBox
+                        kind="pending"
+                        Icon={Ic.Bell}
+                        text="Sua documentação está em análise. Em breve você terá uma resposta."
+                    />
+                ) : (
+                    <>
+                        {isRejeitada && (
+                            <StatusBox
+                                kind="error"
+                                Icon={Ic.Close}
+                                text="Seu último envio foi rejeitado. Envie documentos mais nítidos ou corrija os dados abaixo."
+                            />
+                        )}
+
+                        {storeData?.cnpj ? (
+                            <>
+                                <Text style={labelStyle}>1. Informação oficial (CNPJ)</Text>
+                                <View style={{
+                                    flexDirection: 'row', alignItems: 'center', gap: 10,
+                                    backgroundColor: tokens.emerald + '15',
+                                    borderWidth: 1, borderColor: tokens.emerald + '44',
+                                    borderRadius: 14,
+                                    paddingHorizontal: 16, paddingVertical: 14,
+                                    marginBottom: 20,
+                                }}>
+                                    <Ic.Store size={16} color={tokens.emerald} />
+                                    <Text style={{
+                                        fontSize: 15, color: tokens.emeraldDeep,
+                                        fontFamily: fonts.uiBold,
+                                    }}>{formatCNPJ(storeData.cnpj)}</Text>
+                                </View>
+                            </>
+                        ) : null}
+
+                        <Text style={labelStyle}>
+                            {storeData?.cnpj ? '2' : '1'}. Foto do rosto + CNH/RG *
+                        </Text>
+                        <Text style={{
+                            fontSize: 12, color: palette.inkMuted, marginBottom: 12,
+                            lineHeight: 18, fontFamily: fonts.ui,
+                        }}>
+                            Pegue seu documento oficial, segure ao lado do rosto e tire uma foto nítida. Usamos apenas para validação legal.
+                        </Text>
+
+                        <Pressable
+                            onPress={pickDocumento}
+                            style={({ pressed }) => ({
+                                height: 160,
+                                backgroundColor: dark ? 'rgba(255,255,255,0.04)' : accent + '0F',
+                                borderWidth: 2, borderColor: accent + '55',
+                                borderStyle: 'dashed',
+                                borderRadius: 16,
+                                justifyContent: 'center', alignItems: 'center',
+                                marginBottom: 20,
+                                overflow: 'hidden',
+                                opacity: pressed ? 0.85 : 1,
+                            })}
+                        >
+                            {documentoUri || documento_url ? (
+                                <Image
+                                    source={{ uri: documentoUri || resolveStorageUrl(documento_url) }}
+                                    style={{ width: '100%', height: '100%', resizeMode: 'cover' }}
+                                />
+                            ) : (
+                                <>
+                                    <Ic.Camera size={32} color={accent} />
+                                    <Text style={{
+                                        fontSize: 13, color: accent, marginTop: 10,
+                                        fontFamily: fonts.uiSemiBold,
+                                    }}>Tirar ou anexar foto</Text>
+                                </>
+                            )}
+                        </Pressable>
+                    </>
+                )}
+            </ScrollView>
+
+            {canSubmit && (
+                <View style={{
+                    position: 'absolute', bottom: 0, left: 0, right: 0,
+                    paddingHorizontal: 20, paddingBottom: insets.bottom + 16, paddingTop: 12,
+                    backgroundColor: palette.bg,
+                    borderTopWidth: 1, borderTopColor: palette.line + '33',
+                }}>
+                    <Pressable
+                        onPress={handleSave}
+                        disabled={saving}
+                        style={({ pressed }) => ({
+                            borderRadius: 16, overflow: 'hidden',
+                            opacity: pressed || saving ? 0.85 : 1,
+                            shadowColor: accent, shadowOpacity: 0.3,
+                            shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 6,
+                        })}
+                    >
+                        <LinearGradient
+                            colors={[accent, accent + 'cc']}
+                            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                            style={{ paddingVertical: 16, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                            {saving
+                                ? <ActivityIndicator color="#fff" />
+                                : <Text style={{
+                                    color: '#fff', fontSize: 15, fontFamily: fonts.uiBold,
+                                    letterSpacing: 0.2,
+                                }}>Enviar para análise</Text>}
+                        </LinearGradient>
+                    </Pressable>
+                </View>
+            )}
+        </View>
     );
 }
 
-const s = StyleSheet.create({
-    card: {
-        backgroundColor: 'transparent',
-        marginBottom: 30,
-    },
-    title: {
-        fontSize: 22, fontWeight: '800', color: '#1f2937', marginBottom: 8
-    },
-    subtitle: {
-        fontSize: 14, color: '#6b7280', marginBottom: 20, lineHeight: 20
-    },
-    label: {
-        fontSize: 14, fontWeight: '700', color: '#374151', marginBottom: 8,
-    },
-    input: {
-        backgroundColor: '#ffffff',
-        borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 14,
-        paddingHorizontal: 16, paddingVertical: 14,
-        fontSize: 15, color: '#1f2937', fontWeight: '500',
-        marginBottom: 20,
-    },
-    readonlyBox: {
-        flexDirection: 'row', alignItems: 'center',
-        backgroundColor: '#f0fdfa',
-        borderWidth: 1.5, borderColor: '#ccfbf1', borderRadius: 14,
-        paddingHorizontal: 16, paddingVertical: 14,
-        marginBottom: 20, gap: 10,
-    },
-    readonlyText: {
-        fontSize: 15, color: '#0f766e', fontWeight: '700',
-    },
-    uploadBox: {
-        height: 140,
-        backgroundColor: '#f0fdfa',
-        borderWidth: 2, borderColor: '#ccfbf1', borderStyle: 'dashed',
-        borderRadius: 14,
-        justifyContent: 'center', alignItems: 'center',
-        marginBottom: 20,
-        overflow: 'hidden'
-    },
-    uploadText: {
-        fontSize: 14, color: '#0d9488', marginTop: 10, fontWeight: '600'
-    },
-    uploadedImage: {
-        width: '100%', height: '100%', resizeMode: 'cover'
-    },
-    saveBtn: {
-        marginTop: 10, borderRadius: 16, overflow: 'hidden', elevation: 4,
-    },
-    saveGradient: {
-        paddingVertical: 18, alignItems: 'center', justifyContent: 'center'
-    },
-    saveText: {
-        color: '#fff', fontSize: 16, fontWeight: '800'
-    },
-    statusBoxPending: {
-        flexDirection: 'row', backgroundColor: '#fef3c7', padding: 16, borderRadius: 12, alignItems: 'center', marginBottom: 20
-    },
-    statusBoxWarning: {
-        flexDirection: 'row', backgroundColor: '#d1fae5', padding: 16, borderRadius: 12, alignItems: 'center', marginBottom: 20
-    },
-    statusBoxError: {
-        flexDirection: 'row', backgroundColor: '#fee2e2', padding: 16, borderRadius: 12, alignItems: 'center', marginBottom: 20
-    },
-    statusBoxText: {
-        flex: 1, marginLeft: 12, fontSize: 14, fontWeight: '600', lineHeight: 20
-    }
-});
+function StatusBox({ kind, Icon, text }: {
+    kind: 'success' | 'pending' | 'error';
+    Icon: (typeof Ic)[keyof typeof Ic];
+    text: string;
+}) {
+    const { tokens, fonts } = useDesignTheme();
+    const config = {
+        success: { bg: tokens.emerald + '22', fg: tokens.emeraldDeep, icon: tokens.emerald },
+        pending: { bg: tokens.amber + '22', fg: tokens.amberDeep, icon: tokens.amber },
+        error: { bg: tokens.rose + '22', fg: tokens.roseDeep, icon: tokens.rose },
+    }[kind];
+
+    return (
+        <View style={{
+            flexDirection: 'row',
+            backgroundColor: config.bg,
+            padding: 14, borderRadius: 14,
+            alignItems: 'center', marginBottom: 20, gap: 12,
+        }}>
+            <Icon size={22} color={config.icon} />
+            <Text style={{
+                flex: 1, fontSize: 13, color: config.fg,
+                fontFamily: fonts.uiSemiBold, lineHeight: 18,
+            }}>{text}</Text>
+        </View>
+    );
+}

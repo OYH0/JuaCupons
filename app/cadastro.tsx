@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import {
-    View, Text, TextInput, Pressable, ActivityIndicator, Alert,
+    View, Text, TextInput, Pressable, ActivityIndicator,
     KeyboardAvoidingView, Platform, ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'expo-router';
 import { useDesignTheme } from '@/contexts/ThemeContext';
-import { Ic, Chevron } from '@/components/design';
+import { Ic, Chevron, useDialog } from '@/components/design';
 import { formatCNPJ, formatCPF } from '@/lib/formatters';
 
 type Step = 'nome' | 'cpf' | 'tipo' | 'loja_dados' | 'credenciais';
@@ -67,6 +67,7 @@ export default function CadastroScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
 
     const [step, setStep] = useState<Step>('nome');
     const [form, setForm] = useState({
@@ -85,26 +86,26 @@ export default function CadastroScreen() {
 
     const handleContinueNome = () => {
         if (!form.nome.trim() || form.nome.trim().length < 3) {
-            Alert.alert('Aviso', 'Por favor, insira um nome válido.'); return;
+            dialog.show('Aviso', 'Por favor, insira um nome válido.'); return;
         }
         setStep('cpf');
     };
 
     const handleContinueCpf = async () => {
-        if (!form.cpf) { Alert.alert('Aviso', 'O CPF é obrigatório.'); return; }
-        if (!validarCPF(form.cpf)) { Alert.alert('Aviso', 'O CPF informado é inválido.'); return; }
+        if (!form.cpf) { dialog.show('Aviso', 'O CPF é obrigatório.'); return; }
+        if (!validarCPF(form.cpf)) { dialog.show('Aviso', 'O CPF informado é inválido.'); return; }
         setLoading(true);
         try {
             const cleanCpf = form.cpf.replace(/\D/g, '');
             const { data: exists, error } = await supabase.rpc('check_cpf_exists', { p_cpf: cleanCpf });
             if (error) throw error;
             if (exists) {
-                Alert.alert('Ops!', 'Já existe uma conta usando este CPF. Faça login ou recupere a senha.');
+                dialog.show('Ops!', 'Já existe uma conta usando este CPF. Faça login ou recupere a senha.');
                 return;
             }
             setStep('tipo');
         } catch {
-            Alert.alert('Erro', 'Não foi possível verificar esse CPF no momento.');
+            dialog.show('Erro', 'Não foi possível verificar esse CPF no momento.');
         } finally { setLoading(false); }
     };
 
@@ -114,20 +115,20 @@ export default function CadastroScreen() {
     };
 
     const handleContinueLoja = () => {
-        if (!form.loja_nome.trim()) { Alert.alert('Aviso', 'O nome da loja é obrigatório.'); return; }
+        if (!form.loja_nome.trim()) { dialog.show('Aviso', 'O nome da loja é obrigatório.'); return; }
         if (!form.loja_cnpj || !validarCNPJ(form.loja_cnpj)) {
-            Alert.alert('Aviso', 'O CNPJ informado é inválido.'); return;
+            dialog.show('Aviso', 'O CNPJ informado é inválido.'); return;
         }
-        if (!form.loja_categoria) { Alert.alert('Aviso', 'Selecione a categoria da sua loja.'); return; }
+        if (!form.loja_categoria) { dialog.show('Aviso', 'Selecione a categoria da sua loja.'); return; }
         setStep('credenciais');
     };
 
     const handleRegister = async () => {
         if (!form.email.trim() || !form.email.includes('@')) {
-            Alert.alert('Aviso', 'Insira um e-mail válido.'); return;
+            dialog.show('Aviso', 'Insira um e-mail válido.'); return;
         }
         if (!form.password || form.password.length < 6) {
-            Alert.alert('Aviso', 'A senha deve ter no mínimo 6 caracteres.'); return;
+            dialog.show('Aviso', 'A senha deve ter no mínimo 6 caracteres.'); return;
         }
         setLoading(true);
         try {
@@ -159,21 +160,21 @@ export default function CadastroScreen() {
                 throw authError;
             }
             if (!authData.session) {
-                Alert.alert(
+                dialog.show(
                     'Confirme seu e-mail',
                     'Enviamos um link de verificação. Confirme para liberar o acesso.',
                     [{ text: 'Entendi', onPress: () => router.replace('/login' as any) }],
                 );
                 return;
             }
-            Alert.alert('Bem-vindo!', 'Sua conta foi criada com sucesso.', [{
+            dialog.show('Bem-vindo!', 'Sua conta foi criada com sucesso.', [{
                 text: 'Começar', onPress: () => {
                     if (form.tipo_usuario === 'lojista') router.replace('/(lojista)' as any);
                     else router.replace('/(tabs)' as any);
                 },
             }]);
         } catch (err: any) {
-            Alert.alert('Erro no cadastro', err?.message || 'Não foi possível criar a conta.');
+            dialog.show('Erro no cadastro', err?.message || 'Não foi possível criar a conta.');
         } finally { setLoading(false); }
     };
 

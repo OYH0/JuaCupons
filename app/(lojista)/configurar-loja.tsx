@@ -1,13 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, Alert, StyleSheet, ScrollView, Image } from 'react-native';
+import {
+    View, Text, TextInput, Pressable, ActivityIndicator, ScrollView, Image,
+    KeyboardAvoidingView, Platform,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { supabase, resolveStorageUrl } from '@/lib/supabase';
-import AnimatedHeaderLayout from '../../components/AnimatedHeaderLayout';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { uploadImage } from '@/lib/imageUpload';
 import { formatCNPJ } from '@/lib/formatters';
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Ic, Chevron, Pill, useDialog } from '@/components/design';
 
 const CATEGORIAS_LOJA = [
     'Alimentação',
@@ -20,11 +25,15 @@ const CATEGORIAS_LOJA = [
     'Pet Shop',
     'Casa e Decoração',
     'Automotivo',
-    'Outros'
+    'Outros',
 ];
 
 export default function ConfigurarLojaScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
+
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [storeId, setStoreId] = useState<string | null>(null);
@@ -70,7 +79,7 @@ export default function ConfigurarLojaScreen() {
                     setExistingBannerUrl(storeData.banner_url);
                 }
             } catch (err: any) {
-                Alert.alert('Erro', err.message);
+                dialog.show('Erro', err.message);
             } finally {
                 setLoading(false);
             }
@@ -78,47 +87,29 @@ export default function ConfigurarLojaScreen() {
         loadStore();
     }, []);
 
-    const pickLogoImage = async () => {
+    const pickImage = async (kind: 'logo' | 'banner') => {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== 'granted') {
-            Alert.alert('Aviso', 'Precisamos de acesso à galeria para selecionar uma imagem.');
+            dialog.show('Aviso', 'Precisamos de acesso à galeria para selecionar uma imagem.');
             return;
         }
 
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['images'],
             allowsEditing: true,
-            aspect: [1, 1], // Logo is usually square
+            aspect: kind === 'logo' ? [1, 1] : [16, 9],
             quality: 0.8,
         });
 
         if (!result.canceled && result.assets[0]) {
-            setLogoUri(result.assets[0].uri);
-        }
-    };
-
-    const pickBannerImage = async () => {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-            Alert.alert('Aviso', 'Precisamos de acesso à galeria para selecionar uma imagem.');
-            return;
-        }
-
-        const result = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            allowsEditing: true,
-            aspect: [16, 9],
-            quality: 0.8,
-        });
-
-        if (!result.canceled && result.assets[0]) {
-            setBannerUri(result.assets[0].uri);
+            if (kind === 'logo') setLogoUri(result.assets[0].uri);
+            else setBannerUri(result.assets[0].uri);
         }
     };
 
     const handleSave = async () => {
         if (!form.nome.trim()) {
-            Alert.alert('Atenção', 'O nome da loja é obrigatório.');
+            dialog.show('Atenção', 'O nome da loja é obrigatório.');
             return;
         }
 
@@ -127,14 +118,13 @@ export default function ConfigurarLojaScreen() {
             const { data: { session } } = await supabase.auth.getSession();
             const user = session?.user;
             if (!user) {
-                Alert.alert('Sessão expirada', 'Faça login novamente para continuar.');
+                dialog.show('Sessão expirada', 'Faça login novamente para continuar.');
                 router.replace('/login' as any);
                 return;
             }
 
             const cleanCnpj = form.cnpj.replace(/\D/g, '');
 
-            // Garante que a loja existe — cria via RPC SECURITY DEFINER se necessário.
             let effectiveStoreId = storeId;
             if (!effectiveStoreId) {
                 const { data: newStoreId, error: rpcError } = await supabase.rpc('upsert_own_store', {
@@ -178,11 +168,11 @@ export default function ConfigurarLojaScreen() {
 
             if (error) throw error;
 
-            Alert.alert('Sucesso', 'Configurações da loja salvas com sucesso!', [
-                { text: 'OK', onPress: () => router.back() }
+            dialog.show('Sucesso', 'Configurações da loja salvas com sucesso!', [
+                { text: 'OK', onPress: () => router.back() },
             ]);
         } catch (error: any) {
-            Alert.alert('Erro ao salvar', error.message);
+            dialog.show('Erro ao salvar', error.message);
         } finally {
             setSaving(false);
         }
@@ -190,209 +180,235 @@ export default function ConfigurarLojaScreen() {
 
     if (loading) {
         return (
-            <View style={{ flex: 1, justifyContent: 'center', backgroundColor: '#f8fafc' }}>
-                <ActivityIndicator size="large" color="#0d9488" />
+            <View style={{ flex: 1, justifyContent: 'center', backgroundColor: palette.bg }}>
+                <ActivityIndicator size="large" color={accent} />
             </View>
         );
     }
 
+    const labelStyle = {
+        color: accent, fontSize: 11, fontFamily: fonts.uiBold,
+        letterSpacing: 0.4, marginBottom: 8, textTransform: 'uppercase' as const,
+    };
+    const inputStyle = {
+        backgroundColor: palette.card,
+        borderWidth: 1, borderColor: palette.line, borderRadius: 14,
+        paddingHorizontal: 16, paddingVertical: 14,
+        fontSize: 15, color: palette.ink, fontFamily: fonts.uiSemiBold,
+        marginBottom: 18,
+    };
+
     return (
-        <AnimatedHeaderLayout
-            title="Dados da Loja"
-            showHeader
-            footer={
-                <TouchableOpacity
-                    style={[s.saveBtn, saving && { opacity: 0.7 }]}
-                    onPress={handleSave}
-                    disabled={saving}
+        <View style={{ flex: 1, backgroundColor: palette.bg }}>
+            <StatusBar style={dark ? 'light' : 'dark'} />
+
+            <View style={{
+                paddingTop: insets.top, backgroundColor: palette.bg,
+                borderBottomWidth: 1, borderBottomColor: palette.line + '33',
+            }}>
+                <View style={{
+                    flexDirection: 'row', alignItems: 'center',
+                    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16, gap: 12,
+                }}>
+                    <Pressable
+                        onPress={() => router.back()}
+                        style={({ pressed }) => ({
+                            width: 40, height: 40, borderRadius: 12,
+                            backgroundColor: palette.card,
+                            borderWidth: 1, borderColor: palette.line,
+                            alignItems: 'center', justifyContent: 'center',
+                            opacity: pressed ? 0.7 : 1,
+                        })}
+                    >
+                        <Chevron size={18} color={palette.ink} dir="left" />
+                    </Pressable>
+                    <Text style={{
+                        fontFamily: fonts.display, fontSize: 24, color: palette.ink,
+                        letterSpacing: -0.6, flex: 1,
+                    }}>Dados da loja</Text>
+                </View>
+            </View>
+
+            <KeyboardAvoidingView
+                style={{ flex: 1 }}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
+                <ScrollView
+                    contentContainerStyle={{ paddingBottom: 120 }}
+                    keyboardShouldPersistTaps="handled"
                 >
-                    <LinearGradient colors={['#0d9488', '#0f766e'] as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.saveGradient}>
-                        {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Salvar Alterações</Text>}
-                    </LinearGradient>
-                </TouchableOpacity>
-            }
-        >
-            <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
-                <View style={s.card}>
-                    {/* Banner Picker */}
-                    <TouchableOpacity style={s.bannerContainer} onPress={pickBannerImage} activeOpacity={0.85}>
+                    {/* Banner picker */}
+                    <Pressable
+                        onPress={() => pickImage('banner')}
+                        style={({ pressed }) => ({
+                            height: 160,
+                            marginHorizontal: 20, marginTop: 16,
+                            borderRadius: 18,
+                            overflow: 'hidden',
+                            backgroundColor: dark ? 'rgba(255,255,255,0.04)' : accent + '10',
+                            borderWidth: 2, borderColor: accent + '44',
+                            borderStyle: 'dashed',
+                            opacity: pressed ? 0.85 : 1,
+                        })}
+                    >
                         {bannerUri || existingBannerUrl ? (
                             <>
                                 <Image
                                     source={{ uri: bannerUri || resolveStorageUrl(existingBannerUrl)! }}
-                                    style={s.bannerImage}
+                                    style={{ width: '100%', height: '100%' }}
                                 />
-                                <View style={s.bannerEditBtn}>
-                                    <FontAwesome name="pencil" size={14} color="#fff" />
+                                <View style={{
+                                    position: 'absolute', bottom: 10, right: 10,
+                                    width: 34, height: 34, borderRadius: 12,
+                                    backgroundColor: accent,
+                                    justifyContent: 'center', alignItems: 'center',
+                                    borderWidth: 2, borderColor: '#fff',
+                                }}>
+                                    <Ic.Edit size={14} color="#fff" />
                                 </View>
                             </>
                         ) : (
-                            <View style={s.bannerPlaceholder}>
-                                <FontAwesome name="image" size={26} color="#0d9488" />
-                                <Text style={s.bannerHint}>Adicionar banner (16:9)</Text>
+                            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+                                <Ic.Camera size={26} color={accent} />
+                                <Text style={{
+                                    marginTop: 6, fontSize: 12, color: accent,
+                                    fontFamily: fonts.uiBold,
+                                }}>Adicionar banner (16:9)</Text>
                             </View>
                         )}
-                    </TouchableOpacity>
+                    </Pressable>
 
-                    {/* Logo Picker */}
-                    <View style={s.logoContainer}>
+                    {/* Logo picker — overlapping banner */}
+                    <View style={{ alignItems: 'center', marginTop: -45, marginBottom: 16 }}>
                         {logoUri || existingLogoUrl ? (
-                            <View style={s.logoPreviewWrap}>
+                            <View style={{
+                                width: 100, height: 100, borderRadius: 28,
+                                position: 'relative',
+                                shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
+                                shadowOpacity: 0.15, shadowRadius: 8, elevation: 6,
+                            }}>
                                 <Image
                                     source={{ uri: logoUri || resolveStorageUrl(existingLogoUrl)! }}
-                                    style={s.logoImage}
+                                    style={{
+                                        width: 100, height: 100, borderRadius: 28,
+                                        backgroundColor: palette.card,
+                                        borderWidth: 3, borderColor: palette.bg,
+                                    }}
                                 />
-                                <TouchableOpacity style={s.logoEditBtn} onPress={pickLogoImage} activeOpacity={0.8}>
-                                    <FontAwesome name="pencil" size={14} color="#fff" />
-                                </TouchableOpacity>
+                                <Pressable
+                                    onPress={() => pickImage('logo')}
+                                    style={({ pressed }) => ({
+                                        position: 'absolute', bottom: -2, right: -2,
+                                        width: 32, height: 32, borderRadius: 12,
+                                        backgroundColor: accent,
+                                        justifyContent: 'center', alignItems: 'center',
+                                        borderWidth: 2, borderColor: palette.bg,
+                                        opacity: pressed ? 0.85 : 1,
+                                    })}
+                                >
+                                    <Ic.Edit size={14} color="#fff" />
+                                </Pressable>
                             </View>
                         ) : (
-                            <TouchableOpacity style={s.logoPlaceholder} onPress={pickLogoImage} activeOpacity={0.7}>
-                                <FontAwesome name="camera" size={28} color="#0d9488" />
-                                <Text style={s.logoHint}>Adicionar Logo</Text>
-                            </TouchableOpacity>
+                            <Pressable
+                                onPress={() => pickImage('logo')}
+                                style={({ pressed }) => ({
+                                    width: 100, height: 100, borderRadius: 28,
+                                    backgroundColor: palette.card,
+                                    borderWidth: 2, borderColor: accent + '55', borderStyle: 'dashed',
+                                    justifyContent: 'center', alignItems: 'center',
+                                    opacity: pressed ? 0.85 : 1,
+                                })}
+                            >
+                                <Ic.Camera size={28} color={accent} />
+                                <Text style={{
+                                    fontSize: 11, color: accent, marginTop: 4,
+                                    fontFamily: fonts.uiBold,
+                                }}>Logo</Text>
+                            </Pressable>
                         )}
                     </View>
 
-                    <Text style={s.label}>Nome da Loja *</Text>
-                    <TextInput
-                        style={s.input}
-                        placeholder="Ex: Mercadinho São José"
-                        placeholderTextColor="#9ca3af"
-                        value={form.nome}
-                        onChangeText={t => setForm({ ...form, nome: t })}
-                    />
+                    <View style={{ paddingHorizontal: 20, paddingTop: 8 }}>
+                        <Text style={labelStyle}>Nome da loja *</Text>
+                        <TextInput
+                            style={inputStyle}
+                            placeholder="Ex: Mercadinho São José"
+                            placeholderTextColor={palette.inkMuted}
+                            value={form.nome}
+                            onChangeText={t => setForm({ ...form, nome: t })}
+                        />
 
-                    <Text style={s.label}>CNPJ</Text>
-                    <TextInput
-                        style={s.input}
-                        placeholder="00.000.000/0000-00"
-                        placeholderTextColor="#9ca3af"
-                        keyboardType="numeric"
-                        maxLength={18}
-                        value={form.cnpj}
-                        onChangeText={t => setForm({ ...form, cnpj: formatCNPJ(t) })}
-                    />
+                        <Text style={labelStyle}>CNPJ</Text>
+                        <TextInput
+                            style={inputStyle}
+                            placeholder="00.000.000/0000-00"
+                            placeholderTextColor={palette.inkMuted}
+                            keyboardType="numeric"
+                            maxLength={18}
+                            value={form.cnpj}
+                            onChangeText={t => setForm({ ...form, cnpj: formatCNPJ(t) })}
+                        />
 
-                    <View style={{ marginBottom: 16 }}>
-                        <Text style={s.label}>Categoria Comercial</Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row' }}>
+                        <Text style={labelStyle}>Categoria comercial</Text>
+                        <ScrollView
+                            horizontal showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={{ gap: 8, paddingBottom: 18 }}
+                        >
                             {CATEGORIAS_LOJA.map(cat => (
-                                <TouchableOpacity 
+                                <Pill
                                     key={cat}
+                                    active={form.categoria === cat}
                                     onPress={() => setForm(f => ({ ...f, categoria: cat }))}
-                                    style={{
-                                        marginRight: 8,
-                                        paddingHorizontal: 16,
-                                        paddingVertical: 10,
-                                        borderRadius: 20,
-                                        borderWidth: 1,
-                                        backgroundColor: form.categoria === cat ? '#f59e0b' : '#ffffff',
-                                        borderColor: form.categoria === cat ? '#d97706' : '#e2e8f0'
-                                    }}
                                 >
-                                    <Text style={{
-                                        color: form.categoria === cat ? '#ffffff' : '#475569',
-                                        fontWeight: form.categoria === cat ? 'bold' : '600'
-                                    }}>
-                                        {cat}
-                                    </Text>
-                                </TouchableOpacity>
+                                    {cat}
+                                </Pill>
                             ))}
                         </ScrollView>
+
+                        <Text style={labelStyle}>Endereço completo</Text>
+                        <TextInput
+                            style={[inputStyle, { height: 90, textAlignVertical: 'top' }]}
+                            placeholder="Rua, número, bairro, cidade"
+                            placeholderTextColor={palette.inkMuted}
+                            multiline
+                            value={form.endereco}
+                            onChangeText={t => setForm({ ...form, endereco: t })}
+                        />
                     </View>
+                </ScrollView>
+            </KeyboardAvoidingView>
 
-                    <Text style={s.label}>Endereço Completo</Text>
-                    <TextInput
-                        style={[s.input, { height: 80, textAlignVertical: 'top' }]}
-                        placeholder="Rua, Número, Bairro, Cidade"
-                        placeholderTextColor="#9ca3af"
-                        multiline
-                        value={form.endereco}
-                        onChangeText={t => setForm({ ...form, endereco: t })}
-                    />
-
-                </View>
+            <View style={{
+                position: 'absolute', bottom: 0, left: 0, right: 0,
+                paddingHorizontal: 20, paddingBottom: insets.bottom + 16, paddingTop: 12,
+                backgroundColor: palette.bg,
+                borderTopWidth: 1, borderTopColor: palette.line + '33',
+            }}>
+                <Pressable
+                    onPress={handleSave}
+                    disabled={saving}
+                    style={({ pressed }) => ({
+                        borderRadius: 16, overflow: 'hidden',
+                        opacity: pressed || saving ? 0.85 : 1,
+                        shadowColor: accent, shadowOpacity: 0.3,
+                        shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 6,
+                    })}
+                >
+                    <LinearGradient
+                        colors={[accent, accent + 'cc']}
+                        start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                        style={{ paddingVertical: 16, alignItems: 'center', justifyContent: 'center' }}
+                    >
+                        {saving
+                            ? <ActivityIndicator color="#fff" />
+                            : <Text style={{
+                                color: '#fff', fontSize: 15, fontFamily: fonts.uiBold,
+                                letterSpacing: 0.2,
+                            }}>Salvar alterações</Text>}
+                    </LinearGradient>
+                </Pressable>
             </View>
-        </AnimatedHeaderLayout>
+        </View>
     );
 }
-
-const s = StyleSheet.create({
-    card: {
-        backgroundColor: 'transparent',
-        marginBottom: 30,
-    },
-    bannerContainer: {
-        height: 140,
-        borderRadius: 16,
-        overflow: 'hidden',
-        backgroundColor: '#f0fdfa',
-        marginBottom: -40,
-        borderWidth: 2, borderColor: '#ccfbf1', borderStyle: 'dashed',
-    },
-    bannerImage: {
-        width: '100%', height: '100%',
-    },
-    bannerPlaceholder: {
-        flex: 1, justifyContent: 'center', alignItems: 'center',
-    },
-    bannerHint: {
-        marginTop: 6, fontSize: 12, color: '#0d9488', fontWeight: '700',
-    },
-    bannerEditBtn: {
-        position: 'absolute', bottom: 10, right: 10,
-        width: 32, height: 32, borderRadius: 16,
-        backgroundColor: '#0d9488',
-        justifyContent: 'center', alignItems: 'center',
-        borderWidth: 2, borderColor: '#fff',
-    },
-    logoContainer: {
-        alignItems: 'center',
-        marginBottom: 24,
-    },
-    logoPlaceholder: {
-        width: 100, height: 100, borderRadius: 50,
-        backgroundColor: '#f0fdfa',
-        borderWidth: 2, borderColor: '#ccfbf1', borderStyle: 'dashed',
-        justifyContent: 'center', alignItems: 'center',
-    },
-    logoHint: {
-        fontSize: 12, color: '#0d9488', marginTop: 6, fontWeight: '600'
-    },
-    logoPreviewWrap: {
-        width: 100, height: 100, borderRadius: 50,
-        position: 'relative',
-        elevation: 6, shadowColor: '#000', shadowOffset: {width: 0, height: 4}, shadowOpacity: 0.15, shadowRadius: 8,
-    },
-    logoImage: {
-        width: 100, height: 100, borderRadius: 50,
-        backgroundColor: '#fff'
-    },
-    logoEditBtn: {
-        position: 'absolute', bottom: 0, right: 0,
-        width: 30, height: 30, borderRadius: 15,
-        backgroundColor: '#0d9488',
-        justifyContent: 'center', alignItems: 'center',
-        borderWidth: 2, borderColor: '#fff'
-    },
-    label: {
-        fontSize: 14, fontWeight: '700', color: '#374151', marginBottom: 8,
-    },
-    input: {
-        backgroundColor: '#ffffff',
-        borderWidth: 1.5, borderColor: '#e2e8f0', borderRadius: 14,
-        paddingHorizontal: 16, paddingVertical: 14,
-        fontSize: 15, color: '#1f2937', fontWeight: '500',
-        marginBottom: 16,
-    },
-    saveBtn: {
-        marginTop: 10, borderRadius: 16, overflow: 'hidden', elevation: 4,
-    },
-    saveGradient: {
-        paddingVertical: 18, alignItems: 'center', justifyContent: 'center'
-    },
-    saveText: {
-        color: '#fff', fontSize: 16, fontWeight: '800'
-    }
-});

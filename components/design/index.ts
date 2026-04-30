@@ -5,5 +5,7 @@ export { TopLocation } from './TopLocation';
 export { StoreRow } from './StoreRow';
 export { CouponTicket } from './CouponTicket';
 export { Ic, Chevron, CategoryIcon } from './icons';
+export { DialogProvider, useDialog } from './Dialog';
+export type { DialogButton, DialogOptions } from './Dialog';
 export type { StoreRowData } from './StoreRow';
 export type { CouponTicketData } from './CouponTicket';

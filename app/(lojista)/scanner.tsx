@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, Button, Alert } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { supabase } from '@/lib/supabase';
+import { TOKENS } from '@/constants/designTokens';
 
 const COOLDOWN_MS = 30_000;
 const MAX_ATTEMPTS = 3;
@@ -38,8 +39,8 @@ export default function ScannerScreen() {
 
     if (!permission.granted) {
         return (
-            <View className="flex-1 justify-center items-center p-5 bg-white">
-                <Text className="text-center text-lg mb-4">
+            <View style={styles.permission}>
+                <Text style={styles.permissionText}>
                     Precisamos da permissão da câmera para ler o QR Code do cliente.
                 </Text>
                 <Button onPress={requestPermission} title="Conceder Permissão" />
@@ -105,18 +106,18 @@ export default function ScannerScreen() {
     };
 
     return (
-        <View className="flex-1 bg-black">
+        <View style={styles.root}>
             <CameraView
                 style={StyleSheet.absoluteFillObject}
                 facing="back"
                 onBarcodeScanned={scanned ? undefined : handleBarcodeScanned}
                 barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
             >
-                <View className="flex-1 bg-transparent justify-center items-center">
-                    <View className="w-64 h-64 border-2 border-teal-500 rounded-lg justify-center items-center flex">
-                        <View className="bg-black/30 w-full h-full absolute" />
+                <View style={styles.overlay}>
+                    <View style={styles.frame}>
+                        <View style={styles.frameDim} />
                     </View>
-                    <Text className="text-white text-center mt-6 font-bold text-lg bg-black/60 px-4 py-2 rounded-full overflow-hidden">
+                    <Text style={styles.hint}>
                         Aponte para o QR Code
                     </Text>
                 </View>
@@ -124,3 +125,55 @@ export default function ScannerScreen() {
         </View>
     );
 }
+
+const styles = StyleSheet.create({
+    permission: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 20,
+        backgroundColor: '#fff',
+    },
+    permissionText: {
+        textAlign: 'center',
+        fontSize: 18,
+        marginBottom: 16,
+    },
+    root: {
+        flex: 1,
+        backgroundColor: '#000',
+    },
+    overlay: {
+        flex: 1,
+        backgroundColor: 'transparent',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    frame: {
+        width: 256,
+        height: 256,
+        borderWidth: 2,
+        borderColor: TOKENS.emerald,
+        borderRadius: 8,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    frameDim: {
+        backgroundColor: 'rgba(0,0,0,0.3)',
+        width: '100%',
+        height: '100%',
+        position: 'absolute',
+    },
+    hint: {
+        color: '#fff',
+        textAlign: 'center',
+        marginTop: 24,
+        fontWeight: '700',
+        fontSize: 18,
+        backgroundColor: 'rgba(0,0,0,0.6)',
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        borderRadius: 999,
+        overflow: 'hidden',
+    },
+});

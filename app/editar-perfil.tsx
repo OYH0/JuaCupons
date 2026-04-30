@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, Alert, StyleSheet } from 'react-native';
+import {
+    View, Text, TextInput, Pressable, ActivityIndicator,
+    KeyboardAvoidingView, Platform, ScrollView,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { supabase } from '@/lib/supabase';
 import { Session } from '@supabase/supabase-js';
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Chevron, Ic, useDialog } from '@/components/design';
 
 export default function EditarPerfilScreen() {
     const [session, setSession] = useState<Session | null>(null);
@@ -14,6 +19,8 @@ export default function EditarPerfilScreen() {
     const [saving, setSaving] = useState(false);
     const router = useRouter();
     const insets = useSafeAreaInsets();
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
 
     useEffect(() => {
         async function loadProfile() {
@@ -35,7 +42,7 @@ export default function EditarPerfilScreen() {
                 if (data?.nome) setNome(data.nome);
                 if (data?.cpf) setCpf(data.cpf);
             } catch (e: any) {
-                Alert.alert('Erro', e?.message || 'Falha ao carregar perfil.');
+                dialog.show('Erro', e?.message || 'Falha ao carregar perfil.');
             } finally {
                 setLoading(false);
             }
@@ -52,123 +59,157 @@ export default function EditarPerfilScreen() {
                 .update({ nome: nome.trim() })
                 .eq('id', session.user.id);
             if (error) throw error;
-            Alert.alert('Sucesso', 'Seu perfil foi atualizado.', [
-                { text: 'OK', onPress: () => router.back() }
+            dialog.show('Sucesso', 'Seu perfil foi atualizado.', [
+                { text: 'OK', onPress: () => router.back() },
             ]);
         } catch (err: any) {
-            Alert.alert('Erro', err?.message || 'Não foi possível atualizar.');
+            dialog.show('Erro', err?.message || 'Não foi possível atualizar.');
         } finally {
             setSaving(false);
         }
     };
 
+    const labelStyle = {
+        color: accent, fontSize: 11, fontFamily: fonts.uiBold,
+        letterSpacing: 0.4, marginBottom: 8, marginTop: 18, textTransform: 'uppercase' as const,
+    };
+    const fieldStyle = {
+        backgroundColor: palette.card,
+        borderRadius: 14,
+        borderWidth: 1, borderColor: palette.line,
+        paddingHorizontal: 16, paddingVertical: 14,
+    };
+    const formattedCpf = cpf
+        ? cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')
+        : '';
+
     return (
-        <View style={s.container}>
-            <View style={[s.header, { paddingTop: insets.top + 16 }]}>
-                <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
-                    <FontAwesome name="arrow-left" size={20} color="#ffffff" />
-                </TouchableOpacity>
-                <Text style={s.headerTitle}>Meus Dados</Text>
-                <View style={{ width: 40 }} />
+        <View style={{ flex: 1, backgroundColor: palette.bg }}>
+            <StatusBar style={dark ? 'light' : 'dark'} />
+
+            {/* Sticky header */}
+            <View style={{
+                paddingTop: insets.top, backgroundColor: palette.bg,
+                borderBottomWidth: 1, borderBottomColor: palette.line + '33',
+            }}>
+                <View style={{
+                    flexDirection: 'row', alignItems: 'center',
+                    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16, gap: 12,
+                }}>
+                    <Pressable
+                        onPress={() => router.back()}
+                        style={({ pressed }) => ({
+                            width: 40, height: 40, borderRadius: 12,
+                            backgroundColor: palette.card,
+                            borderWidth: 1, borderColor: palette.line,
+                            alignItems: 'center', justifyContent: 'center',
+                            opacity: pressed ? 0.7 : 1,
+                        })}
+                    >
+                        <Chevron size={18} color={palette.ink} dir="left" />
+                    </Pressable>
+                    <Text style={{
+                        fontFamily: fonts.display, fontSize: 26, color: palette.ink,
+                        letterSpacing: -0.6, flex: 1,
+                    }}>Meus dados</Text>
+                </View>
             </View>
 
             {loading ? (
-                <View style={s.centerBox}>
-                    <ActivityIndicator size="large" color="#0d9488" />
+                <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+                    <ActivityIndicator size="large" color={accent} />
                 </View>
             ) : (
-                <View style={{ padding: 24 }}>
-                    <Text style={s.label}>Nome Completo</Text>
-                    <TextInput
-                        style={s.input}
-                        value={nome}
-                        onChangeText={setNome}
-                        placeholder="Ex: João da Silva"
-                        placeholderTextColor="#94a3b8"
-                    />
-
-                    <Text style={s.label}>CPF</Text>
-                    <View style={s.readOnlyBox}>
-                        <Text style={s.readOnlyText}>{cpf ? cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : ''}</Text>
-                    </View>
-
-                    <Text style={s.label}>Email</Text>
-                    <View style={s.readOnlyBox}>
-                        <Text style={s.readOnlyText}>{session?.user?.email}</Text>
-                    </View>
-
-                    <Text style={s.info}>
-                        Para alterar sua senha ou endereço de email permanentemente, por favor contate o suporte ou acesse as configurações avançadas.
-                    </Text>
-
-                    <TouchableOpacity 
-                        style={[s.saveBtn, saving && { opacity: 0.7 }]} 
-                        onPress={handleSave}
-                        disabled={saving}
-                        activeOpacity={0.8}
+                <KeyboardAvoidingView
+                    style={{ flex: 1 }}
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                >
+                    <ScrollView
+                        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 40 }}
+                        keyboardShouldPersistTaps="handled"
                     >
-                        {saving ? (
-                            <ActivityIndicator color="#ffffff" />
-                        ) : (
-                            <Text style={s.saveBtnText}>Salvar Alterações</Text>
-                        )}
-                    </TouchableOpacity>
-                </View>
+                        {/* Avatar/identidade */}
+                        <View style={{
+                            alignItems: 'center', paddingVertical: 24, marginBottom: 8,
+                        }}>
+                            <View style={{
+                                width: 80, height: 80, borderRadius: 24,
+                                backgroundColor: accent,
+                                alignItems: 'center', justifyContent: 'center',
+                                shadowColor: accent, shadowOpacity: 0.3, shadowRadius: 16,
+                                shadowOffset: { width: 0, height: 6 }, elevation: 6,
+                            }}>
+                                <Ic.User size={36} color="#fff" />
+                            </View>
+                        </View>
+
+                        <Text style={labelStyle}>Nome completo</Text>
+                        <View style={fieldStyle}>
+                            <TextInput
+                                value={nome}
+                                onChangeText={setNome}
+                                placeholder="Ex: João da Silva"
+                                placeholderTextColor={palette.inkMuted}
+                                style={{
+                                    color: palette.ink, fontFamily: fonts.uiSemiBold,
+                                    fontSize: 16, padding: 0,
+                                }}
+                                autoCapitalize="words"
+                            />
+                        </View>
+
+                        <Text style={labelStyle}>CPF</Text>
+                        <View style={[fieldStyle, {
+                            backgroundColor: dark ? 'rgba(255,255,255,0.04)' : tokens.cream,
+                        }]}>
+                            <Text style={{
+                                color: palette.inkMuted, fontFamily: fonts.ui, fontSize: 16,
+                            }}>{formattedCpf || '—'}</Text>
+                        </View>
+
+                        <Text style={labelStyle}>Email</Text>
+                        <View style={[fieldStyle, {
+                            backgroundColor: dark ? 'rgba(255,255,255,0.04)' : tokens.cream,
+                        }]}>
+                            <Text style={{
+                                color: palette.inkMuted, fontFamily: fonts.ui, fontSize: 16,
+                            }}>{session?.user?.email}</Text>
+                        </View>
+
+                        <Text style={{
+                            color: palette.inkMuted, fontSize: 12, marginTop: 20, lineHeight: 18,
+                            fontFamily: fonts.ui,
+                        }}>
+                            Para alterar sua senha ou email, contate o suporte em suporte@juacupons.com.
+                        </Text>
+
+                        <Pressable
+                            onPress={handleSave}
+                            disabled={saving || !nome.trim()}
+                            style={({ pressed }) => ({
+                                backgroundColor: !nome.trim() ? palette.line : accent,
+                                borderRadius: 16,
+                                paddingVertical: 16,
+                                alignItems: 'center', justifyContent: 'center',
+                                marginTop: 28,
+                                opacity: pressed ? 0.85 : 1,
+                                shadowColor: accent,
+                                shadowOpacity: !nome.trim() ? 0 : 0.3,
+                                shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 6,
+                            })}
+                        >
+                            {saving ? (
+                                <ActivityIndicator color="#fff" />
+                            ) : (
+                                <Text style={{
+                                    color: '#fff', fontFamily: fonts.uiBold, fontSize: 15,
+                                    letterSpacing: 0.2,
+                                }}>Salvar alterações</Text>
+                            )}
+                        </Pressable>
+                    </ScrollView>
+                </KeyboardAvoidingView>
             )}
         </View>
     );
 }
-
-const s = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#ffffff' },
-    header: { 
-        backgroundColor: '#0d9488', 
-        flexDirection: 'row', 
-        alignItems: 'center', 
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingBottom: 20,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 4,
-        elevation: 4,
-        zIndex: 10,
-    },
-    backBtn: { width: 40, height: 40, justifyContent: 'center', alignItems: 'flex-start' },
-    headerTitle: { fontSize: 18, fontWeight: '700', color: '#ffffff' },
-    centerBox: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-    label: { color: '#64748b', fontWeight: '600', fontSize: 13, marginBottom: 8, marginTop: 16 },
-    input: {
-        backgroundColor: '#f8fafc',
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: '#e2e8f0',
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-        fontSize: 16,
-        color: '#1e293b',
-        fontWeight: '600'
-    },
-    readOnlyBox: {
-        backgroundColor: '#f1f5f9',
-        borderRadius: 14,
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-    },
-    readOnlyText: { color: '#64748b', fontSize: 16, fontWeight: '500' },
-    info: { color: '#94a3b8', fontSize: 13, marginTop: 24, lineHeight: 20 },
-    saveBtn: {
-        backgroundColor: '#0d9488',
-        borderRadius: 16,
-        paddingVertical: 16,
-        alignItems: 'center',
-        marginTop: 32,
-        shadowColor: '#0d9488',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-        elevation: 6,
-    },
-    saveBtnText: { color: '#ffffff', fontWeight: '800', fontSize: 16 }
-});

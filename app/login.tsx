@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import {
-    View, Text, TextInput, Pressable, ActivityIndicator, Alert,
+    View, Text, TextInput, Pressable, ActivityIndicator,
     KeyboardAvoidingView, Platform, ScrollView, Image, Dimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'expo-router';
 import { useDesignTheme } from '@/contexts/ThemeContext';
-import { Ic, Chevron } from '@/components/design';
+import { Ic, Chevron, useDialog } from '@/components/design';
 import { LinearGradient } from 'expo-linear-gradient';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -18,6 +18,7 @@ export default function LoginScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
 
     const [step, setStep] = useState<Step>('landing');
     const [email, setEmail] = useState('');
@@ -27,7 +28,7 @@ export default function LoginScreen() {
 
     const handleContinueEmail = () => {
         if (!email.trim() || !email.includes('@')) {
-            Alert.alert('Aviso', 'Por favor, insira um e-mail válido.');
+            dialog.show('Aviso', 'Por favor, insira um e-mail válido.');
             return;
         }
         setStep('password');
@@ -35,7 +36,7 @@ export default function LoginScreen() {
 
     const handleLogin = async () => {
         if (!password) {
-            Alert.alert('Aviso', 'Digite sua senha para continuar.');
+            dialog.show('Aviso', 'Digite sua senha para continuar.');
             return;
         }
         setLoading(true);
@@ -63,7 +64,7 @@ export default function LoginScreen() {
             } else if (msg.includes('Invalid login credentials')) {
                 msg = 'E-mail ou senha incorretos.';
             }
-            Alert.alert('Ops!', msg);
+            dialog.show('Ops!', msg);
         } finally {
             setLoading(false);
         }

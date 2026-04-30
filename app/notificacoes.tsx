@@ -1,157 +1,180 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, ActivityIndicator, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, FlatList, ActivityIndicator, Pressable } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Ic, Chevron } from '@/components/design';
 
 interface Notification {
-  id: string;
-  type: 'expiring' | 'new';
-  title: string;
-  subtitle: string;
-  icon: string;
-  color: string;
+    id: string;
+    type: 'expiring' | 'new';
+    title: string;
+    subtitle: string;
+    Icon: (typeof Ic)[keyof typeof Ic];
+    color: string;
 }
 
 export default function NotificacoesScreen() {
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(true);
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
+    const [notifications, setNotifications] = useState<Notification[]>([]);
+    const [loading, setLoading] = useState(true);
+    const router = useRouter();
+    const insets = useSafeAreaInsets();
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
 
-  useEffect(() => {
-    async function loadNotifications() {
-      try {
-        const now = new Date();
-        const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000).toISOString();
-        const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
-        const notifs: Notification[] = [];
+    useEffect(() => {
+        async function loadNotifications() {
+            try {
+                const now = new Date();
+                const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000).toISOString();
+                const notifs: Notification[] = [];
 
-        const { data: expiringCoupons } = await supabase
-          .from('coupons')
-          .select('id, titulo, data_validade, stores (nome)')
-          .lte('data_validade', threeDaysFromNow)
-          .gte('data_validade', now.toISOString())
-          .limit(10);
+                const { data: expiringCoupons } = await supabase
+                    .from('coupons')
+                    .select('id, titulo, data_validade, stores (nome)')
+                    .lte('data_validade', threeDaysFromNow)
+                    .gte('data_validade', now.toISOString())
+                    .limit(10);
 
-        if (expiringCoupons) {
-          expiringCoupons.forEach((c: any) => {
-            const daysLeft = Math.ceil((new Date(c.data_validade).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-            notifs.push({
-              id: `exp-${c.id}`,
-              type: 'expiring',
-              title: `${c.titulo} expira ${daysLeft <= 0 ? 'hoje' : `em ${daysLeft} dia${daysLeft > 1 ? 's' : ''}`}!`,
-              subtitle: c.stores?.nome || 'Loja parceira',
-              icon: 'clock-o',
-              color: '#f59e0b',
-            });
-          });
+                if (expiringCoupons) {
+                    expiringCoupons.forEach((c: any) => {
+                        const daysLeft = Math.ceil(
+                            (new Date(c.data_validade).getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+                        );
+                        notifs.push({
+                            id: `exp-${c.id}`,
+                            type: 'expiring',
+                            title: `${c.titulo} expira ${daysLeft <= 0 ? 'hoje' : `em ${daysLeft} dia${daysLeft > 1 ? 's' : ''}`}!`,
+                            subtitle: c.stores?.nome || 'Loja parceira',
+                            Icon: Ic.Bell,
+                            color: tokens.amber,
+                        });
+                    });
+                }
+
+                const { data: newCoupons } = await supabase
+                    .from('coupons')
+                    .select('id, titulo, stores (nome)')
+                    .gt('data_validade', now.toISOString())
+                    .limit(10);
+
+                if (newCoupons) {
+                    newCoupons.forEach((c: any) => {
+                        notifs.push({
+                            id: `new-${c.id}`,
+                            type: 'new',
+                            title: `Novo cupom: ${c.titulo}`,
+                            subtitle: c.stores?.nome || 'Loja parceira',
+                            Icon: Ic.Tag,
+                            color: tokens.emerald,
+                        });
+                    });
+                }
+
+                setNotifications(notifs);
+            } catch (e) {
+                console.log('Error notifs', e);
+            } finally {
+                setLoading(false);
+            }
         }
+        loadNotifications();
+    }, []);
 
-        const { data: newCoupons } = await supabase
-          .from('coupons')
-          .select('id, titulo, stores (nome)')
-          .gt('data_validade', now.toISOString())
-          .limit(10); // Ignoring created_at because of previous bug
+    return (
+        <View style={{ flex: 1, backgroundColor: palette.bg }}>
+            <StatusBar style={dark ? 'light' : 'dark'} />
 
-        if (newCoupons) {
-          newCoupons.forEach((c: any) => {
-            notifs.push({
-              id: `new-${c.id}`,
-              type: 'new',
-              title: `Novo cupom: ${c.titulo}`,
-              subtitle: c.stores?.nome || 'Loja parceira',
-              icon: 'tag',
-              color: '#0d9488',
-            });
-          });
-        }
-
-        setNotifications(notifs);
-      } catch (e) {
-        console.log('Error notifs', e);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadNotifications();
-  }, []);
-
-  return (
-    <View style={s.container}>
-      <View style={[s.header, { paddingTop: insets.top + 16 }]}>
-        <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
-          <FontAwesome name="arrow-left" size={20} color="#ffffff" />
-        </TouchableOpacity>
-        <Text style={s.headerTitle}>Notificações</Text>
-        <View style={{ width: 40 }} />
-      </View>
-
-      {loading ? (
-        <View style={s.centerBox}>
-          <ActivityIndicator size="large" color="#0d9488" />
-        </View>
-      ) : notifications.length === 0 ? (
-        <View style={s.emptyBox}>
-          <FontAwesome name="bell-slash-o" size={48} color="#cbd5e1" />
-          <Text style={s.emptyText}>Você não tem novas notificações.</Text>
-        </View>
-      ) : (
-        <FlatList
-          data={notifications}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
-            <View style={s.row}>
-              <View style={[s.iconWrap, { backgroundColor: item.color + '15' }]}>
-                <FontAwesome name={item.icon as any} size={22} color={item.color} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.title}>{item.title}</Text>
-                <Text style={s.subtitle}>{item.subtitle}</Text>
-              </View>
+            {/* Sticky header */}
+            <View style={{
+                paddingTop: insets.top, backgroundColor: palette.bg,
+                borderBottomWidth: 1, borderBottomColor: palette.line + '33',
+            }}>
+                <View style={{
+                    flexDirection: 'row', alignItems: 'center',
+                    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16, gap: 12,
+                }}>
+                    <Pressable
+                        onPress={() => router.back()}
+                        style={({ pressed }) => ({
+                            width: 40, height: 40, borderRadius: 12,
+                            backgroundColor: palette.card,
+                            borderWidth: 1, borderColor: palette.line,
+                            alignItems: 'center', justifyContent: 'center',
+                            opacity: pressed ? 0.7 : 1,
+                        })}
+                    >
+                        <Chevron size={18} color={palette.ink} dir="left" />
+                    </Pressable>
+                    <Text style={{
+                        fontFamily: fonts.display, fontSize: 26, color: palette.ink,
+                        letterSpacing: -0.6, flex: 1,
+                    }}>Notificações</Text>
+                    {notifications.length > 0 ? (
+                        <View style={{
+                            paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999,
+                            backgroundColor: tokens.purple,
+                        }}>
+                            <Text style={{
+                                color: '#fff', fontSize: 11, fontFamily: fonts.uiBold,
+                            }}>{notifications.length}</Text>
+                        </View>
+                    ) : null}
+                </View>
             </View>
-          )}
-        />
-      )}
-    </View>
-  );
-}
 
-const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  header: { 
-    backgroundColor: '#0d9488', 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 4,
-    zIndex: 10,
-  },
-  backBtn: { width: 40, height: 40, justifyContent: 'center', alignItems: 'flex-start' },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: '#ffffff' },
-  centerBox: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  emptyBox: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16 },
-  emptyText: { color: '#64748b', fontSize: 16, fontWeight: '500' },
-  row: {
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-  },
-  iconWrap: {
-    width: 48, height: 48, borderRadius: 16,
-    justifyContent: 'center', alignItems: 'center', marginRight: 16
-  },
-  title: { fontSize: 15, fontWeight: '700', color: '#1e293b', marginBottom: 4 },
-  subtitle: { fontSize: 13, color: '#64748b', fontWeight: '500' }
-});
+            {loading ? (
+                <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+                    <ActivityIndicator size="large" color={accent} />
+                </View>
+            ) : notifications.length === 0 ? (
+                <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16, paddingHorizontal: 40 }}>
+                    <View style={{
+                        width: 72, height: 72, borderRadius: 24,
+                        backgroundColor: dark ? 'rgba(255,255,255,0.06)' : tokens.cream,
+                        alignItems: 'center', justifyContent: 'center',
+                    }}>
+                        <Ic.Bell size={32} color={palette.inkMuted} />
+                    </View>
+                    <Text style={{
+                        color: palette.inkMuted, fontSize: 15, fontFamily: fonts.uiMedium, textAlign: 'center',
+                    }}>Você não tem novas notificações.</Text>
+                </View>
+            ) : (
+                <FlatList
+                    data={notifications}
+                    keyExtractor={(item) => item.id}
+                    contentContainerStyle={{ paddingTop: 8, paddingBottom: 40 }}
+                    renderItem={({ item, index }) => (
+                        <View style={{
+                            flexDirection: 'row', alignItems: 'center', gap: 14,
+                            paddingHorizontal: 20, paddingVertical: 14,
+                            backgroundColor: palette.card,
+                            marginHorizontal: 20, marginBottom: 8,
+                            borderRadius: 16,
+                            borderWidth: 1, borderColor: palette.line,
+                        }}>
+                            <View style={{
+                                width: 44, height: 44, borderRadius: 14,
+                                backgroundColor: item.color + '22',
+                                alignItems: 'center', justifyContent: 'center',
+                            }}>
+                                <item.Icon size={20} color={item.color} />
+                            </View>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={{
+                                    fontSize: 14, fontFamily: fonts.uiSemiBold, color: palette.ink,
+                                    marginBottom: 2,
+                                }} numberOfLines={2}>{item.title}</Text>
+                                <Text style={{
+                                    fontSize: 12, color: palette.inkMuted, fontFamily: fonts.ui,
+                                }} numberOfLines={1}>{item.subtitle}</Text>
+                            </View>
+                        </View>
+                    )}
+                />
+            )}
+        </View>
+    );
+}

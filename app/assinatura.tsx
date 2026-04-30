@@ -1,22 +1,26 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, ScrollView } from 'react-native';
+import { View, Text, Pressable, ActivityIndicator, ScrollView } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import AnimatedHeaderLayout from '@/components/AnimatedHeaderLayout';
 import { startSubscriptionCheckout } from '@/lib/checkout';
 import { useSubscription } from '@/hooks/use-subscription';
+import { useDesignTheme } from '@/contexts/ThemeContext';
+import { Ic, Chevron, useDialog } from '@/components/design';
 
-const PERKS = [
-    { icon: 'ticket', text: 'Resgate ilimitado de cupons' },
-    { icon: 'star', text: 'Acesso a ofertas exclusivas premium' },
-    { icon: 'bolt', text: 'Descontos em dezenas de lojas parceiras' },
-    { icon: 'heart', text: 'Apoie o comércio local do Juazeiro do Norte' },
+const PERKS: { Icon: (typeof Ic)[keyof typeof Ic]; text: string }[] = [
+    { Icon: Ic.Ticket, text: 'Resgate ilimitado de cupons' },
+    { Icon: Ic.Star, text: 'Acesso a ofertas exclusivas premium' },
+    { Icon: Ic.Flame, text: 'Descontos em dezenas de lojas parceiras' },
+    { Icon: Ic.Heart, text: 'Apoie o comércio local do Juazeiro do Norte' },
 ];
 
 export default function AssinaturaScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
+    const dialog = useDialog();
     const { subscription, isActive, loading } = useSubscription();
     const [selected, setSelected] = useState<'mensal' | 'anual'>('anual');
     const [processing, setProcessing] = useState(false);
@@ -25,12 +29,12 @@ export default function AssinaturaScreen() {
         try {
             setProcessing(true);
             await startSubscriptionCheckout(selected);
-            Alert.alert(
+            dialog.show(
                 'Pagamento iniciado',
                 'Assim que o pagamento for confirmado, sua assinatura ficará ativa automaticamente.',
             );
         } catch (err: any) {
-            Alert.alert('Erro', err?.message ?? 'Não foi possível iniciar o pagamento.');
+            dialog.show('Erro', err?.message ?? 'Não foi possível iniciar o pagamento.');
         } finally {
             setProcessing(false);
         }
@@ -38,118 +42,228 @@ export default function AssinaturaScreen() {
 
     if (loading) {
         return (
-            <View style={{ flex: 1, justifyContent: 'center', backgroundColor: '#f8fafc' }}>
-                <ActivityIndicator size="large" color="#0d9488" />
+            <View style={{ flex: 1, justifyContent: 'center', backgroundColor: palette.bg }}>
+                <ActivityIndicator size="large" color={accent} />
             </View>
         );
     }
 
-    if (isActive) {
-        return (
-            <AnimatedHeaderLayout title="Minha Assinatura" showHeader>
-                <StatusBar style="light" />
-                <View style={s.content}>
-                    <View style={s.activeCard}>
-                        <LinearGradient colors={['#0d9488', '#0f766e']} style={s.activeIcon}>
-                            <FontAwesome name="check-circle" size={32} color="#fff" />
+    const headerTitle = isActive ? 'Minha assinatura' : 'Assinar JuaCupons';
+
+    return (
+        <View style={{ flex: 1, backgroundColor: palette.bg }}>
+            <StatusBar style={dark ? 'light' : 'dark'} />
+
+            {/* Sticky header */}
+            <View style={{
+                paddingTop: insets.top, backgroundColor: palette.bg,
+                borderBottomWidth: 1, borderBottomColor: palette.line + '33',
+            }}>
+                <View style={{
+                    flexDirection: 'row', alignItems: 'center',
+                    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16, gap: 12,
+                }}>
+                    <Pressable
+                        onPress={() => router.back()}
+                        style={({ pressed }) => ({
+                            width: 40, height: 40, borderRadius: 12,
+                            backgroundColor: palette.card,
+                            borderWidth: 1, borderColor: palette.line,
+                            alignItems: 'center', justifyContent: 'center',
+                            opacity: pressed ? 0.7 : 1,
+                        })}
+                    >
+                        <Chevron size={18} color={palette.ink} dir="left" />
+                    </Pressable>
+                    <Text style={{
+                        fontFamily: fonts.display, fontSize: 26, color: palette.ink,
+                        letterSpacing: -0.6, flex: 1,
+                    }}>{headerTitle}</Text>
+                </View>
+            </View>
+
+            {isActive ? (
+                <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 60 }}>
+                    <View style={{
+                        backgroundColor: palette.card, borderRadius: 24, padding: 28,
+                        alignItems: 'center', borderWidth: 1, borderColor: palette.line,
+                        marginTop: 8,
+                    }}>
+                        <LinearGradient
+                            colors={[tokens.emerald, tokens.emeraldDeep]}
+                            start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+                            style={{
+                                width: 72, height: 72, borderRadius: 24,
+                                justifyContent: 'center', alignItems: 'center',
+                                marginBottom: 16,
+                                shadowColor: tokens.emerald, shadowOpacity: 0.3,
+                                shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 6,
+                            }}
+                        >
+                            <Ic.Check size={32} color="#fff" />
                         </LinearGradient>
-                        <Text style={s.activeTitle}>Assinatura Ativa</Text>
-                        <Text style={s.activeSub}>
+                        <Text style={{
+                            fontFamily: fonts.display, fontSize: 24, color: palette.ink,
+                            letterSpacing: -0.4,
+                        }}>Assinatura ativa</Text>
+                        <Text style={{
+                            fontSize: 14, color: tokens.emerald, fontFamily: fonts.uiBold,
+                            marginTop: 4,
+                        }}>
                             Plano {subscription?.plano === 'anual' ? 'Anual' : 'Mensal'}
                         </Text>
                         {subscription?.current_period_end && (
-                            <Text style={s.activeMeta}>
+                            <Text style={{
+                                fontSize: 13, color: palette.inkMuted, marginTop: 12, fontFamily: fonts.ui,
+                            }}>
                                 Renova em {new Date(subscription.current_period_end).toLocaleDateString('pt-BR')}
                             </Text>
                         )}
                         {subscription?.cancel_at_period_end && (
-                            <View style={s.warnBox}>
-                                <Text style={s.warnText}>
+                            <View style={{
+                                backgroundColor: tokens.amber + '22', borderRadius: 12,
+                                padding: 12, marginTop: 16,
+                                borderWidth: 1, borderColor: tokens.amber + '55',
+                            }}>
+                                <Text style={{
+                                    color: tokens.amberDeep, fontSize: 12, fontFamily: fonts.uiBold,
+                                    textAlign: 'center',
+                                }}>
                                     Sua assinatura será cancelada no fim do ciclo atual.
                                 </Text>
                             </View>
                         )}
                     </View>
-                </View>
-            </AnimatedHeaderLayout>
-        );
-    }
+                </ScrollView>
+            ) : (
+                <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 60 }}>
+                    <View style={{ alignItems: 'center', marginBottom: 24, marginTop: 8 }}>
+                        <LinearGradient
+                            colors={[accent, accent + 'cc']}
+                            start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+                            style={{
+                                width: 72, height: 72, borderRadius: 24,
+                                justifyContent: 'center', alignItems: 'center', marginBottom: 14,
+                                shadowColor: accent, shadowOpacity: 0.3, shadowRadius: 14,
+                                shadowOffset: { width: 0, height: 6 }, elevation: 6,
+                            }}
+                        >
+                            <Ic.Star size={32} color="#fff" filled />
+                        </LinearGradient>
+                        <Text style={{
+                            fontSize: 24, fontFamily: fonts.display, color: palette.ink,
+                            textAlign: 'center', letterSpacing: -0.4,
+                        }}>Resgate todos os cupons</Text>
+                        <Text style={{
+                            fontSize: 14, color: palette.inkMuted, textAlign: 'center',
+                            marginTop: 8, lineHeight: 20, fontFamily: fonts.ui,
+                            paddingHorizontal: 8,
+                        }}>
+                            Assine pra desbloquear ofertas exclusivas e economizar todo mês com o comércio local.
+                        </Text>
+                    </View>
 
-    return (
-        <AnimatedHeaderLayout title="Assinar JuaCupons" showHeader>
-            <StatusBar style="light" />
-            <ScrollView contentContainerStyle={s.content}>
-                <View style={s.hero}>
-                    <LinearGradient colors={['#0d9488', '#14b8a6']} style={s.heroIcon}>
-                        <FontAwesome name="star" size={28} color="#fff" />
-                    </LinearGradient>
-                    <Text style={s.heroTitle}>Resgate todos os cupons</Text>
-                    <Text style={s.heroSub}>
-                        Assine para desbloquear ofertas exclusivas e economizar todo mês com o comércio local.
-                    </Text>
-                </View>
-
-                <View style={s.perksCard}>
-                    {PERKS.map((p, i) => (
-                        <View key={i} style={[s.perkRow, i === PERKS.length - 1 && { borderBottomWidth: 0 }]}>
-                            <View style={s.perkIcon}>
-                                <FontAwesome name={p.icon as any} size={14} color="#0d9488" />
+                    {/* Perks card */}
+                    <View style={{
+                        backgroundColor: palette.card, borderRadius: 18, padding: 8,
+                        borderWidth: 1, borderColor: palette.line, marginBottom: 24,
+                    }}>
+                        {PERKS.map((p, i) => (
+                            <View
+                                key={i}
+                                style={{
+                                    flexDirection: 'row', alignItems: 'center', gap: 12,
+                                    paddingHorizontal: 8, paddingVertical: 10,
+                                    borderBottomWidth: i < PERKS.length - 1 ? 1 : 0,
+                                    borderBottomColor: palette.line,
+                                }}
+                            >
+                                <View style={{
+                                    width: 32, height: 32, borderRadius: 10,
+                                    backgroundColor: accent + '15',
+                                    alignItems: 'center', justifyContent: 'center',
+                                }}>
+                                    <p.Icon size={16} color={accent} />
+                                </View>
+                                <Text style={{
+                                    flex: 1, fontSize: 13, color: palette.ink,
+                                    fontFamily: fonts.uiSemiBold,
+                                }}>{p.text}</Text>
                             </View>
-                            <Text style={s.perkText}>{p.text}</Text>
-                        </View>
-                    ))}
-                </View>
+                        ))}
+                    </View>
 
-                <PlanCard
-                    title="Anual"
-                    price="R$ 84,00"
-                    sub="R$ 7,00 por mês, cobrado anualmente"
-                    badge="Mais vantajoso"
-                    selected={selected === 'anual'}
-                    onPress={() => setSelected('anual')}
-                />
-                <PlanCard
-                    title="Mensal"
-                    price="R$ 7,00"
-                    sub="Cobrado todo mês, cancele quando quiser"
-                    selected={selected === 'mensal'}
-                    onPress={() => setSelected('mensal')}
-                />
+                    <PlanCard
+                        title="Anual"
+                        price="R$ 84,00"
+                        sub="R$ 7,00 por mês, cobrado anualmente"
+                        badge="Mais vantajoso"
+                        selected={selected === 'anual'}
+                        onPress={() => setSelected('anual')}
+                    />
+                    <PlanCard
+                        title="Mensal"
+                        price="R$ 7,00"
+                        sub="Cobrado todo mês, cancele quando quiser"
+                        selected={selected === 'mensal'}
+                        onPress={() => setSelected('mensal')}
+                    />
 
-                <TouchableOpacity
-                    style={[s.subscribeBtn, processing && { opacity: 0.7 }]}
-                    onPress={handleSubscribe}
-                    disabled={processing}
-                    activeOpacity={0.85}
-                >
-                    <LinearGradient
-                        colors={['#0d9488', '#0f766e']}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 0 }}
-                        style={s.subscribeGradient}
+                    <Pressable
+                        onPress={handleSubscribe}
+                        disabled={processing}
+                        style={({ pressed }) => ({
+                            borderRadius: 18, overflow: 'hidden', marginTop: 16,
+                            opacity: pressed || processing ? 0.85 : 1,
+                            shadowColor: accent, shadowOpacity: 0.3,
+                            shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 6,
+                        })}
                     >
-                        {processing ? (
-                            <ActivityIndicator color="#fff" />
-                        ) : (
-                            <>
-                                <FontAwesome name="lock" size={16} color="#fff" style={{ marginRight: 10 }} />
-                                <Text style={s.subscribeText}>
-                                    Assinar {selected === 'anual' ? 'Anual' : 'Mensal'}
-                                </Text>
-                            </>
-                        )}
-                    </LinearGradient>
-                </TouchableOpacity>
+                        <LinearGradient
+                            colors={[accent, accent + 'cc']}
+                            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                            style={{
+                                flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+                                paddingVertical: 16, gap: 10,
+                            }}
+                        >
+                            {processing ? (
+                                <ActivityIndicator color="#fff" />
+                            ) : (
+                                <>
+                                    <Ic.Shield size={16} color="#fff" />
+                                    <Text style={{
+                                        color: '#fff', fontFamily: fonts.uiBold, fontSize: 15,
+                                        letterSpacing: 0.3,
+                                    }}>
+                                        Assinar {selected === 'anual' ? 'Anual' : 'Mensal'}
+                                    </Text>
+                                </>
+                            )}
+                        </LinearGradient>
+                    </Pressable>
 
-                <Text style={s.fineprint}>
-                    Pagamento via Stripe. Cartão de crédito ou débito. Cancele a qualquer momento.
-                </Text>
+                    <Text style={{
+                        color: palette.inkMuted, fontSize: 11, textAlign: 'center',
+                        marginTop: 14, lineHeight: 16, fontFamily: fonts.ui,
+                    }}>
+                        Pagamento via Stripe. Cartão de crédito ou débito. Cancele a qualquer momento.
+                    </Text>
 
-                <TouchableOpacity onPress={() => router.back()} style={s.dismissBtn}>
-                    <Text style={s.dismissText}>Agora não</Text>
-                </TouchableOpacity>
-            </ScrollView>
-        </AnimatedHeaderLayout>
+                    <Pressable
+                        onPress={() => router.back()}
+                        style={({ pressed }) => ({
+                            alignItems: 'center', marginTop: 16, paddingVertical: 8,
+                            opacity: pressed ? 0.7 : 1,
+                        })}
+                    >
+                        <Text style={{
+                            color: palette.inkMuted, fontSize: 13, fontFamily: fonts.uiSemiBold,
+                        }}>Agora não</Text>
+                    </Pressable>
+                </ScrollView>
+            )}
+        </View>
     );
 }
 
@@ -163,99 +277,59 @@ interface PlanCardProps {
 }
 
 function PlanCard({ title, price, sub, badge, selected, onPress }: PlanCardProps) {
+    const { tokens, dark, accent, palette, fonts } = useDesignTheme();
     return (
-        <TouchableOpacity
-            activeOpacity={0.85}
+        <Pressable
             onPress={onPress}
-            style={[s.planCard, selected && s.planCardSelected]}
+            style={({ pressed }) => ({
+                backgroundColor: selected
+                    ? (dark ? accent + '22' : accent + '0F')
+                    : palette.card,
+                borderRadius: 18, padding: 18, marginBottom: 12,
+                flexDirection: 'row', alignItems: 'center', gap: 14,
+                borderWidth: 2,
+                borderColor: selected ? accent : palette.line,
+                opacity: pressed ? 0.85 : 1,
+            })}
         >
-            <View style={s.planRadio}>
-                {selected && <View style={s.planRadioDot} />}
+            <View style={{
+                width: 22, height: 22, borderRadius: 11,
+                borderWidth: 2, borderColor: accent,
+                justifyContent: 'center', alignItems: 'center',
+            }}>
+                {selected && (
+                    <View style={{
+                        width: 12, height: 12, borderRadius: 6, backgroundColor: accent,
+                    }} />
+                )}
             </View>
             <View style={{ flex: 1 }}>
-                <View style={s.planHeader}>
-                    <Text style={s.planTitle}>{title}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{
+                        fontSize: 16, fontFamily: fonts.displayBold, color: palette.ink,
+                        letterSpacing: -0.3,
+                    }}>{title}</Text>
                     {badge && (
-                        <View style={s.planBadge}>
-                            <Text style={s.planBadgeText}>{badge}</Text>
+                        <View style={{
+                            backgroundColor: tokens.amber + '33',
+                            paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8,
+                        }}>
+                            <Text style={{
+                                color: tokens.amberDeep, fontSize: 10, fontFamily: fonts.uiBold,
+                                letterSpacing: 0.4,
+                            }}>{badge}</Text>
                         </View>
                     )}
                 </View>
-                <Text style={s.planPrice}>{price}</Text>
-                <Text style={s.planSub}>{sub}</Text>
+                <Text style={{
+                    fontSize: 22, fontFamily: fonts.displayBold, color: accent,
+                    marginTop: 4, letterSpacing: -0.5,
+                }}>{price}</Text>
+                <Text style={{
+                    fontSize: 12, color: palette.inkMuted, marginTop: 2,
+                    fontFamily: fonts.uiMedium,
+                }}>{sub}</Text>
             </View>
-        </TouchableOpacity>
+        </Pressable>
     );
 }
-
-const s = StyleSheet.create({
-    content: { padding: 20, paddingBottom: 60 },
-    hero: { alignItems: 'center', marginBottom: 20 },
-    heroIcon: {
-        width: 64, height: 64, borderRadius: 20,
-        justifyContent: 'center', alignItems: 'center',
-        marginBottom: 14,
-    },
-    heroTitle: { fontSize: 22, fontWeight: '900', color: '#0f172a', textAlign: 'center' },
-    heroSub: { fontSize: 14, color: '#64748b', textAlign: 'center', marginTop: 6, lineHeight: 20 },
-
-    perksCard: {
-        backgroundColor: '#fff', borderRadius: 20, padding: 16, marginTop: 20, marginBottom: 24,
-        borderWidth: 1, borderColor: '#f1f5f9',
-    },
-    perkRow: {
-        flexDirection: 'row', alignItems: 'center', paddingVertical: 10,
-        borderBottomWidth: 1, borderBottomColor: '#f1f5f9', gap: 12,
-    },
-    perkIcon: {
-        width: 28, height: 28, borderRadius: 10, backgroundColor: '#f0fdfa',
-        justifyContent: 'center', alignItems: 'center',
-    },
-    perkText: { flex: 1, fontSize: 14, color: '#334155', fontWeight: '600' },
-
-    planCard: {
-        backgroundColor: '#fff', borderRadius: 20, padding: 18, marginBottom: 12,
-        flexDirection: 'row', alignItems: 'center', gap: 14,
-        borderWidth: 2, borderColor: '#e2e8f0',
-    },
-    planCardSelected: { borderColor: '#0d9488', backgroundColor: '#f0fdfa' },
-    planRadio: {
-        width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: '#0d9488',
-        justifyContent: 'center', alignItems: 'center',
-    },
-    planRadioDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: '#0d9488' },
-    planHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    planTitle: { fontSize: 16, fontWeight: '800', color: '#0f172a' },
-    planBadge: {
-        backgroundColor: '#fef3c7', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8,
-    },
-    planBadgeText: { color: '#b45309', fontSize: 10, fontWeight: '900', letterSpacing: 0.4 },
-    planPrice: { fontSize: 22, fontWeight: '900', color: '#0d9488', marginTop: 4 },
-    planSub: { fontSize: 12, color: '#64748b', marginTop: 2, fontWeight: '500' },
-
-    subscribeBtn: { borderRadius: 18, overflow: 'hidden', marginTop: 12, elevation: 4 },
-    subscribeGradient: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-        paddingVertical: 16,
-    },
-    subscribeText: { color: '#fff', fontWeight: '900', fontSize: 16, letterSpacing: 0.3 },
-    fineprint: { color: '#94a3b8', fontSize: 11, textAlign: 'center', marginTop: 12, lineHeight: 16 },
-    dismissBtn: { alignItems: 'center', marginTop: 18 },
-    dismissText: { color: '#64748b', fontSize: 14, fontWeight: '600' },
-
-    activeCard: {
-        backgroundColor: '#fff', borderRadius: 24, padding: 28, alignItems: 'center',
-        borderWidth: 1, borderColor: '#f1f5f9', marginTop: 20,
-    },
-    activeIcon: {
-        width: 72, height: 72, borderRadius: 24,
-        justifyContent: 'center', alignItems: 'center', marginBottom: 16,
-    },
-    activeTitle: { fontSize: 22, fontWeight: '900', color: '#0f172a' },
-    activeSub: { fontSize: 15, color: '#0d9488', fontWeight: '700', marginTop: 4 },
-    activeMeta: { fontSize: 13, color: '#64748b', marginTop: 12 },
-    warnBox: {
-        backgroundColor: '#fef3c7', borderRadius: 12, padding: 12, marginTop: 16,
-    },
-    warnText: { color: '#b45309', fontSize: 12, fontWeight: '700', textAlign: 'center' },
-});
